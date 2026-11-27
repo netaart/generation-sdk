@@ -455,6 +455,8 @@ TTS reference audio only supports HTTP(S) URLs. Qwen always uses the single text
 
 Each reference recording works best at 1 to 20 s. One over 20 s is cut at a quiet point before the 20 s mark, and only the part before the cut is kept.
 
+Earlier turns of the same series go in as audio blocks with `meta.role` set to `history`, oldest first, up to 3. Each is the recording of one earlier turn, and its `meta.text` is the line that turn spoke, which is required. They do not count toward the 16 references. The next line continues their voice, tone and pace, and they are never spoken. If they do not all fit in one request, the oldest whole turns are dropped; if one turn alone does not fit, the request is refused with an error that says so.
+
 Controls are written in the text:
 
 - `[sighs]`, `[laughs]`, `[pause]` and other cues add a sound or a pause where they stand.
@@ -470,6 +472,7 @@ Parameters:
 
 - `drama_value` (number): 0 to 1, default 0.5. Higher gives more varied intonation, lower a steadier read; the effect is subtle, so use text cues for a clear change. Lean higher (e.g. 0.7-0.8) for dialogue and emotional scenes, lower (e.g. 0.3) for calm narration.
 - `seed` (integer, 0 to 9007199254740991, optional): random seed for reproducibility.
+- `normalize` (boolean, optional): on by default. It rewrites numbers, dates and units the speech model would misread into the words to speak, in Chinese and English; text in other languages is spoken as sent. Bracketed cues, speaker tags and punctuation are never changed. `false` speaks the text as sent.
 
 Not supported: `speed`, `response_format`, `voice`, `voice_prompt`, `stream`, or a separate `language` parameter. Write the language in the text instead, e.g. `[language: ja]`.
 
@@ -503,6 +506,22 @@ await client.generate({
 });
 ```
 
+Next line of a series, after the previous take:
+
+```ts
+await client.generate({
+  model: "scene3",
+  content: [
+    { type: "text", text: "好的，那我们明天早上八点在车站见。" },
+    {
+      type: "audio",
+      source: { type: "url", url: "https://example.com/previous-take.mp3" },
+      meta: { role: "history", text: "明天的安排大家都记清楚了吗？" },
+    },
+  ],
+});
+```
+
 A fixed seed, so the same request gives the same audio:
 
 ```ts
@@ -510,6 +529,16 @@ await client.generate({
   model: "scene3",
   content: [{ type: "text", text: "Welcome back to the show. [language: en]" }],
   parameters: { seed: 42 },
+});
+```
+
+Keep the text as written, without normalization:
+
+```ts
+await client.generate({
+  model: "scene3",
+  content: [{ type: "text", text: "Call 555-0100 at 9:30." }],
+  parameters: { normalize: false },
 });
 ```
 
