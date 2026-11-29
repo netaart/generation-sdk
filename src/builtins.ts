@@ -823,11 +823,11 @@ const audioSpeechModels = [
         {
           type: "audio",
           required: false,
-          max: 19,
+          max: 17,
           sources: ["url"],
           roles: ["reference_audio", "history"],
           description:
-            "Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices speaker N; otherwise they form one voice. meta.text: optional transcript. Use meta.role history for up to 3 earlier turns, oldest first, each with its meta.text. Dependency: use prior generated audio.",
+            "Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices speaker N; otherwise they form one voice. meta.text: optional transcript. Use meta.role history for the previous turn (at most 1), with its meta.text. Dependency: use prior generated audio.",
         },
       ],
     },

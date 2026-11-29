@@ -11,7 +11,7 @@ const REQUEST_TIMEOUT_MS = 210_000;
 const QWEN_MODEL = "qwen-audio-3.1-tts-flash";
 const SCENE3_MODEL = "scene3";
 const SCENE3_MAX_REFERENCES = 16;
-const SCENE3_MAX_HISTORY = 3;
+const SCENE3_MAX_HISTORY = 1;
 // The cohub CLI marks reference recordings with this role; it says nothing either model needs, so it is not sent.
 const REFERENCE_AUDIO_ROLE = "reference_audio";
 // An earlier turn of the same series: its recording, with the line it spoke as meta.text. Sent as metadata.history.
@@ -120,7 +120,7 @@ function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio
   const history = audio.filter((block) => isHistoryBlock(block));
   if (history.length > SCENE3_MAX_HISTORY) {
     throw new GenerationValidationError(
-      `${input.declaration.model} supports at most ${SCENE3_MAX_HISTORY} history turns`,
+      `${input.declaration.model} supports at most ${SCENE3_MAX_HISTORY} history turn`,
     );
   }
   validateMetaKeys("request.metadata", input.request.metadata, new Set());

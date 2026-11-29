@@ -455,7 +455,7 @@ TTS reference audio only supports HTTP(S) URLs. Qwen always uses the single text
 
 Each reference recording works best at 1 to 20 s. One over 20 s is cut at a quiet point before the 20 s mark, and only the part before the cut is kept.
 
-Earlier turns of the same series go in as audio blocks with `meta.role` set to `history`, oldest first, up to 3. Each is the recording of one earlier turn, and its `meta.text` is the line that turn spoke, which is required. They do not count toward the 16 references. The next line continues their voice, tone and pace, and they are never spoken. If they do not all fit in one request, the oldest whole turns are dropped; if one turn alone does not fit, the request is refused with an error that says so.
+The previous turn of the series goes in as one audio block with `meta.role` set to `history`, at most 1. It is the recording of that turn, and its `meta.text` is the line that turn spoke, which is required. It does not count toward the 16 references. The next line continues its voice, tone and pace, and it is never spoken. A recording longer than 20 s is used only for its last 15 s or so; send the whole recording and the whole line.
 
 Controls are written in the text:
 

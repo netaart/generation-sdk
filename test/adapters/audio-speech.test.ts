@@ -623,7 +623,7 @@ describe("openai.audioSpeech scene3 requests", () => {
   });
 
   // Interleaved kinds keep their own order, so <|speaker:N|> still counts the references alone, from 0.
-  it("keeps history turns and references each in their own order when they are interleaved", async () => {
+  it("keeps the history turn apart from the references when they are interleaved", async () => {
     const { client, calls } = recordingClient();
     const input = "<|speaker:0|>第一句。<|speaker:1|>第二句。";
 
@@ -634,7 +634,6 @@ describe("openai.audioSpeech scene3 requests", () => {
         audio("https://example.com/speaker-0.mp3"),
         audio(HISTORY_URL, { role: "history", text: "上一轮第一句。" }),
         audio("https://example.com/speaker-1.mp3", { text: "  第二段录音。 " }),
-        audio("https://example.com/turn-2.mp3", { role: "history", text: "上一轮第二句。" }),
       ],
     });
 
@@ -646,10 +645,7 @@ describe("openai.audioSpeech scene3 requests", () => {
           { url: "https://example.com/speaker-0.mp3" },
           { url: "https://example.com/speaker-1.mp3", text: "第二段录音。" },
         ],
-        history: [
-          { url: HISTORY_URL, text: "上一轮第一句。" },
-          { url: "https://example.com/turn-2.mp3", text: "上一轮第二句。" },
-        ],
+        history: [{ url: HISTORY_URL, text: "上一轮第一句。" }],
         drama_value: 0.5,
       },
     });
@@ -746,9 +742,9 @@ describe("openai.audioSpeech scene3 requests", () => {
     });
   });
 
-  it("does not count history turns toward the 16 references: 16 references and 3 history turns go together", async () => {
+  it("does not count history turns toward the 16 references: 16 references and 1 history turn go together", async () => {
     const { client, calls } = recordingClient();
-    const historyUrls = [0, 1, 2].map((turn) => `https://example.com/turn-${turn}.mp3`);
+    const historyUrls = [0].map((turn) => `https://example.com/turn-${turn}.mp3`);
     const referenceUrls = Array.from({ length: 16 }, (_, index) => `https://example.com/speaker-${index}.mp3`);
 
     await client.generate({
@@ -817,8 +813,7 @@ describe("openai.audioSpeech scene3 validation", () => {
   const REFERENCE_FACTS = ["1 to 20 s", "over 20 s is cut at a quiet point", "only the part before the cut is kept"];
   const HISTORY_AND_NORMALIZE_FACTS = [
     "`meta.role` set to `history`",
-    "oldest first",
-    "do not count toward the 16 references",
+    "does not count toward the 16 references",
     "never spoken",
     "`normalize` (boolean, optional): on by default",
     "Chinese and English",
@@ -850,16 +845,15 @@ describe("openai.audioSpeech scene3 validation", () => {
   ];
   const DECLARED_HISTORY_FACTS = [
     "Use meta.role history",
-    "up to 3 earlier turns",
-    "oldest first",
-    "each with its meta.text",
+    "previous turn (at most 1)",
+    "with its meta.text",
   ];
 
-  it("declares drama_value from 0 to 1 with 0.5 as default, and room for 16 references plus 3 history turns", () => {
+  it("declares drama_value from 0 to 1 with 0.5 as default, and room for 16 references plus 1 history turn", () => {
     const declaration = getBuiltinGenerationModel("scene3");
 
     expect(declaration?.parameters?.drama_value).toMatchObject({ type: "number", min: 0, max: 1, default: 0.5 });
-    expect(declaration?.content.input.find((spec) => spec.type === "audio")?.max).toBe(19);
+    expect(declaration?.content.input.find((spec) => spec.type === "audio")?.max).toBe(17);
   });
 
   it("declares history as an audio role, and normalize as an optional boolean with no default", () => {
@@ -988,14 +982,14 @@ describe("openai.audioSpeech scene3 validation", () => {
       message: "scene3 supports at most 16 reference audios",
     },
     {
-      name: "twenty audio blocks",
-      request: scene3Request([{ type: "text", text: "文本" }, ...speakerReferences(20)]),
-      message: "Expected at most 19 audio content block(s)",
+      name: "eighteen audio blocks",
+      request: scene3Request([{ type: "text", text: "文本" }, ...speakerReferences(18)]),
+      message: "Expected at most 17 audio content block(s)",
     },
     {
-      name: "four history turns",
-      request: scene3Request([{ type: "text", text: "文本" }, ...historyTurns(4)]),
-      message: "scene3 supports at most 3 history turns",
+      name: "two history turns",
+      request: scene3Request([{ type: "text", text: "文本" }, ...historyTurns(2)]),
+      message: "scene3 supports at most 1 history turn",
     },
     {
       name: "history turn without meta.text",
@@ -1130,14 +1124,14 @@ describe("openai.audioSpeech scene3 validation", () => {
     audioSpec.max = 99;
     const client = createGenerationClient({ models: [declaration], includeBuiltinModels: false, apiKey: "key" });
 
-    expect(() => client.validate(scene3Request([{ type: "text", text: "文本" }, ...historyTurns(4)]))).toThrow(
-      "scene3 supports at most 3 history turns",
+    expect(() => client.validate(scene3Request([{ type: "text", text: "文本" }, ...historyTurns(2)]))).toThrow(
+      "scene3 supports at most 1 history turn",
     );
   });
 
   // The wording rule for scene3 errors: no backend model, vendor or sampling words. Checked on the new messages.
   it.each<{ name: string; request: GenerateRequest }>([
-    { name: "four history turns", request: scene3Request([{ type: "text", text: "文本" }, ...historyTurns(4)]) },
+    { name: "two history turns", request: scene3Request([{ type: "text", text: "文本" }, ...historyTurns(2)]) },
     {
       name: "history turn without meta.text",
       request: scene3Request([{ type: "text", text: "文本" }, audio(HISTORY_URL, { role: "history" })]),
