@@ -80,7 +80,7 @@ function validateCommonContent(input: ResolvedGenerationRequest): { text: TextBl
 
 function validateAudioRole(model: string, block: AudioBlock, roles: ReadonlySet<string>): void {
   const role = block.meta?.role;
-  if (role !== undefined && (typeof role !== "string" || !roles.has(role))) {
+  if (role !== undefined && !roles.has(role as string)) {
     throw new GenerationValidationError(`audio role is not supported by ${model}: ${String(role)}`);
   }
 }
