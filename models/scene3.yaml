@@ -1,16 +1,22 @@
 schema: neta.generation.model.v1
 model: scene3
 title: Scene 3
-description: 'Expressive speech in about 80 languages, in a built-in voice or a voice cloned from reference recordings; in a dialogue each speaker gets a reference. Direct the delivery in the text itself (see the text input). Up to about 14 minutes of speech per request. Not supported: speed, response_format, voice, voice_prompt, stream, or a language parameter. Dependency: clone prior generated audio.'
+description: "Expressive speech in about 80 languages, in a built-in voice or a voice cloned from reference recordings;
+  in a dialogue each speaker gets a reference. Direct the delivery in the text itself (see the text input). Up to about
+  14 minutes of speech per request. Not supported: speed, response_format, voice, voice_prompt, stream, or a language
+  parameter. Dependency: clone prior generated audio."
 adapter:
   type: openai.audioSpeech
+  dialect: scene3
 content:
   input:
     - type: text
       required: true
       min: 1
       max: 1
-      description: 'Text to speak. Square-bracket cues act where placed, e.g. [sighs], [whispering], [excited]; <|speaker:N|> (0-15) starts speaker N''s turn; text in ( ) is spoken. Longer references lower the length limit; text over it gets a 400 naming the limit, so split it.'
+      description: Text to speak. Square-bracket cues act where placed, e.g. [sighs], [whispering], [excited]; <|speaker:N|>
+        (0-15) starts speaker N's turn; text in ( ) is spoken. Longer references lower the length limit; text over it
+        gets a 400 naming the limit, so split it.
     - type: audio
       required: false
       max: 17
@@ -19,7 +25,9 @@ content:
       roles:
         - reference_audio
         - history
-      description: 'Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices speaker N; otherwise they form one voice. meta.text: optional transcript. Use meta.role history for the previous turn (at most 1), with its meta.text. Dependency: use prior generated audio.'
+      description: "Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices
+        speaker N; otherwise they form one voice. meta.text: optional transcript. Use meta.role history for the previous
+        turn (at most 1), with its meta.text. Dependency: use prior generated audio."
 parameters:
   drama_value:
     type: number
@@ -27,7 +35,9 @@ parameters:
     default: 0.5
     min: 0
     max: 1
-    description: '0 to 1, default 0.5. Higher gives more varied intonation, lower a steadier read; the effect is subtle, so use text cues for a clear change. Lean higher (e.g. 0.7-0.8) for dialogue and emotional scenes, lower (e.g. 0.3) for calm narration.'
+    description: 0 to 1, default 0.5. Higher gives more varied intonation, lower a steadier read; the effect is subtle, so
+      use text cues for a clear change. Lean higher (e.g. 0.7-0.8) for dialogue and emotional scenes, lower (e.g. 0.3)
+      for calm narration.
   seed:
     type: integer
     optional: true
@@ -37,14 +47,16 @@ parameters:
   normalize:
     type: boolean
     optional: true
-    description: 'Rewrites text the speech model would misread, such as numbers, dates or units, into the words to speak; Chinese and English only. Bracketed cues, speaker tags and punctuation are never changed. false speaks the text as sent. Left out, the service default applies (on).'
+    description: Rewrites text the speech model would misread, such as numbers, dates or units, into the words to speak;
+      Chinese and English only. Bracketed cues, speaker tags and punctuation are never changed. false speaks the text as
+      sent. Left out, the service default applies (on).
 examples:
   - title: Built-in voice with directions
     request:
       model: scene3
       content:
         - type: text
-          text: '[sighs] We missed the last train again. [laughs] Well, at least the night is warm.'
+          text: "[sighs] We missed the last train again. [laughs] Well, at least the night is warm."
   - title: Reference clone
     request:
       model: scene3
@@ -85,7 +97,7 @@ examples:
       model: scene3
       content:
         - type: text
-          text: '<|speaker:0|>[gasps] You came back! <|speaker:1|>[laughs] I said I would.'
+          text: <|speaker:0|>[gasps] You came back! <|speaker:1|>[laughs] I said I would.
         - type: audio
           source:
             type: url

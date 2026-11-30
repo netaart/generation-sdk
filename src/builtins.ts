@@ -762,7 +762,7 @@ function inworldSpeechModel(model: "inworld-tts-2" | "inworld-tts-2-flash"): Gen
     description: flagship
       ? "Inworld's flagship speech model: a built-in voice by id, 200+ languages, up to 4,000 characters per request. Direct the delivery with parameters.instructions for the whole text, or square-bracket cues in the text (see the text input). Not supported: reference audio cloning, voice_prompt, stream."
       : "Inworld's fastest, cheapest speech model: a built-in voice by id, 200+ languages, up to 4,000 characters per request. No steering: instructions are refused and bracketed delivery cues are ignored; non-verbal sounds such as [laugh] still work. Not supported: reference audio cloning, voice_prompt, stream.",
-    adapter: { type: "openai.audioSpeech" },
+    adapter: { type: "openai.audioSpeech", dialect: "openai" },
     content: {
       input: [
         {
@@ -770,6 +770,7 @@ function inworldSpeechModel(model: "inworld-tts-2" | "inworld-tts-2-flash"): Gen
           required: true,
           min: 1,
           max: 1,
+          maxChars: 4000,
           description: flagship
             ? 'Text to speak, at most 4,000 characters. A bracketed cue applies from where it is written until the next cue or [reset], e.g. [whisper], [say playfully], [very slow]; sounds are one-off, e.g. [laugh], [sigh], [cry]; <break time="1s" /> inserts a pause. Write cues in English; Japanese cues were read aloud in tests. Cues count toward the character limit and the price.'
             : 'Text to speak, at most 4,000 characters. Non-verbal sounds such as [laugh], [sigh] and <break time="1s" /> pauses work; other bracketed cues are ignored.',
@@ -828,7 +829,7 @@ const audioSpeechModels = [
     title: "Qwen Audio 3.1 TTS Flash",
     description:
       "Modes: voice_prompt design OR one-reference clone, each with the optional instructions parameter for how the whole text is spoken. With neither, a default voice speaks the text. Not supported: speed, response_format, voice, stream, or a separate language parameter. Conflict: ask user; never combine/reinterpret. Dependency: clone prior generated audio.",
-    adapter: { type: "openai.audioSpeech" },
+    adapter: { type: "openai.audioSpeech", dialect: "qwen" },
     content: {
       input: [
         {
@@ -907,7 +908,7 @@ const audioSpeechModels = [
     title: "Scene 3",
     description:
       "Expressive speech in about 80 languages, in a built-in voice or a voice cloned from reference recordings; in a dialogue each speaker gets a reference. Direct the delivery in the text itself (see the text input). Up to about 14 minutes of speech per request. Not supported: speed, response_format, voice, voice_prompt, stream, or a language parameter. Dependency: clone prior generated audio.",
-    adapter: { type: "openai.audioSpeech" },
+    adapter: { type: "openai.audioSpeech", dialect: "scene3" },
     content: {
       input: [
         {
