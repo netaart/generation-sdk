@@ -154,8 +154,9 @@ function validateInworld(input: ResolvedGenerationRequest, text: TextBlock, audi
   validateMetaKeys("request.metadata", input.request.metadata, new Set());
   validateMetaKeys("request.meta", input.request.meta, new Set());
   validateMetaKeys("text content meta", text.meta, new Set());
-  // Inworld counts characters; new-api bills Unicode code points of the same text.
-  if ([...text.text].length > INWORLD_MAX_INPUT_CHARS) {
+  // Inworld counts UTF-16 code units (JavaScript String.length), for both the request limit and billed usage;
+  // some emoji count as two.
+  if (text.text.length > INWORLD_MAX_INPUT_CHARS) {
     throw new GenerationValidationError(`${model} input must be at most ${INWORLD_MAX_INPUT_CHARS} characters`);
   }
   const voice = input.parameters.voice;

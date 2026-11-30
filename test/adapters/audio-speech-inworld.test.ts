@@ -135,12 +135,20 @@ describe("openai.audioSpeech Inworld validation", () => {
     );
   });
 
-  it("accepts exactly 4,000 characters and refuses 4,001, counting code points", () => {
-    const emoji = "😀".repeat(4000);
-    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: emoji }] }))).not.toThrow();
-    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: `${emoji}x` }] }))).toThrow(
+  it("counts UTF-16 code units: 4,000 BMP characters fit and 4,001 do not", () => {
+    const text = "a".repeat(4000);
+    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text }] }))).not.toThrow();
+    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: `${text}a` }] }))).toThrow(
       "inworld-tts-2 input must be at most 4000 characters",
     );
+  });
+
+  it("counts an emoji as two UTF-16 code units, so 2,000 emoji fit and 2,001 do not", () => {
+    const emoji = "😀".repeat(2000);
+    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: emoji }] }))).not.toThrow();
+    expect(() =>
+      client.validate(request("inworld-tts-2", { content: [{ type: "text", text: `${emoji}😀` }] })),
+    ).toThrow("inworld-tts-2 input must be at most 4000 characters");
   });
 
   it("validates every declared example", () => {

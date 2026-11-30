@@ -547,7 +547,7 @@ await client.generate({
 
 ### Inworld TTS 2
 
-`inworld-tts-2` and `inworld-tts-2-flash` speak one text block of at most 4,000 characters in a built-in Inworld voice, in 200+ languages. `parameters.voice` is the voice id (case-sensitive, default `Dennis`); any voice speaks any language, a native one sounds most natural. Mandarin voices: `Xiaoyin`, `Mei`, `Jing`, `Xinyi` (female), `Ming`, `Yichen` (male). Japanese: `Hina`, `Asuka`, `Haruto`, `Satoshi`.
+`inworld-tts-2` and `inworld-tts-2-flash` speak one text block of at most 4,000 characters in a built-in Inworld voice, in 200+ languages. The limit counts UTF-16 code units, the same unit as JavaScript `text.length`: most characters count as one, many emoji as two. The SDK rejects oversized text before the request. `parameters.voice` is the voice id (case-sensitive, default `Dennis`); any voice speaks any language, a native one sounds most natural. Mandarin voices: `Xiaoyin`, `Mei`, `Jing`, `Xinyi` (female), `Ming`, `Yichen` (male). Japanese: `Hina`, `Asuka`, `Haruto`, `Satoshi`.
 
 Parameters:
 
