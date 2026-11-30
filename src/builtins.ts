@@ -1,4 +1,9 @@
-import type { GenerationModelDeclaration, GenerationModelPricing, GenerationOperationSpec } from "./types.js";
+import type {
+  GenerationModelDeclaration,
+  GenerationModelPricing,
+  GenerationOperationSpec,
+  GenerationParameterSpec,
+} from "./types.js";
 import { MODEL_SCHEMA } from "./types.js";
 import { cloneJson } from "./utils.js";
 
@@ -723,7 +728,100 @@ function geminiImageModel(
   };
 }
 
+const INWORLD_VOICE_DESCRIPTION =
+  "Inworld voice id, case-sensitive. Any voice speaks any language, a native one sounds most natural. Mandarin: Xiaoyin (gentle young female), Mei (polite young female), Jing (energetic young female), Xinyi (neutral female narrator), Ming (calm young male), Yichen (calm middle-aged male). Japanese: Hina, Asuka (female), Haruto (old male), Satoshi (dramatic male). English (examples): Dennis, Ashley, Ryan, Selene, Yuki, Timothy.";
+
+const inworldSpeechParameters: Record<string, GenerationParameterSpec> = {
+  voice: {
+    type: "string",
+    optional: true,
+    default: "Dennis",
+    description: INWORLD_VOICE_DESCRIPTION,
+  },
+  speed: {
+    type: "number",
+    optional: true,
+    min: 0.5,
+    max: 1.5,
+    description: "Speaking rate, 0.5 to 1.5; default 1.0.",
+  },
+  response_format: {
+    type: "string",
+    optional: true,
+    enum: ["mp3", "opus", "flac", "wav"],
+    description: "Audio format, 48 kHz mono. Default mp3.",
+  },
+};
+
+function inworldSpeechModel(model: "inworld-tts-2" | "inworld-tts-2-flash"): GenerationModelDeclaration {
+  const flagship = model === "inworld-tts-2";
+  return {
+    schema: MODEL_SCHEMA,
+    model,
+    title: flagship ? "Inworld TTS 2" : "Inworld TTS 2 Flash",
+    description: flagship
+      ? "Inworld's flagship speech model: a built-in voice by id, 200+ languages, up to 4,000 characters per request. Direct the delivery with parameters.instructions for the whole text, or square-bracket cues in the text (see the text input). Not supported: reference audio cloning, voice_prompt, stream."
+      : "Inworld's fastest, cheapest speech model: a built-in voice by id, 200+ languages, up to 4,000 characters per request. No steering: instructions are refused and bracketed delivery cues are ignored; non-verbal sounds such as [laugh] still work. Not supported: reference audio cloning, voice_prompt, stream.",
+    adapter: { type: "openai.audioSpeech" },
+    content: {
+      input: [
+        {
+          type: "text",
+          required: true,
+          min: 1,
+          max: 1,
+          description: flagship
+            ? 'Text to speak, at most 4,000 characters. A bracketed cue applies from where it is written until the next cue or [reset], e.g. [whisper], [say playfully], [very slow]; sounds are one-off, e.g. [laugh], [sigh], [cry]; <break time="1s" /> inserts a pause. Write cues in English; Japanese cues were read aloud in tests. Cues count toward the character limit and the price.'
+            : 'Text to speak, at most 4,000 characters. Non-verbal sounds such as [laugh], [sigh] and <break time="1s" /> pauses work; other bracketed cues are ignored.',
+        },
+      ],
+    },
+    parameters: flagship
+      ? {
+          ...inworldSpeechParameters,
+          instructions: {
+            type: "string",
+            optional: true,
+            description:
+              "Natural-language direction for how the whole text is spoken, e.g. speak slowly in a sad, quiet voice. Write it in English: Japanese directions were read aloud in tests, Chinese ones were not.",
+          },
+        }
+      : { ...inworldSpeechParameters },
+    examples: [
+      {
+        title: "Mandarin voice",
+        request: {
+          model,
+          content: [{ type: "text", text: "别怕，伤口已经不疼了吧？剩下的事情交给姐姐就好。" }],
+          parameters: { voice: "Xiaoyin" },
+        },
+      },
+      flagship
+        ? {
+            title: "Directed delivery",
+            request: {
+              model,
+              content: [
+                { type: "text", text: "Lost again, little traveler? [laugh] Don't worry, I know every path here." },
+              ],
+              parameters: { voice: "Selene", instructions: "Playful and teasing, soft and a little mysterious." },
+            },
+          }
+        : {
+            title: "Faster speech",
+            request: {
+              model,
+              content: [{ type: "text", text: "Your order shipped this morning and should arrive by Thursday." }],
+              parameters: { voice: "Dennis", speed: 1.2 },
+            },
+          },
+    ],
+  };
+}
+
 const audioSpeechModels = [
+  inworldSpeechModel("inworld-tts-2"),
+  inworldSpeechModel("inworld-tts-2-flash"),
   {
     schema: MODEL_SCHEMA,
     model: "qwen-audio-3.1-tts-flash",

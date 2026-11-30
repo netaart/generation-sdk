@@ -711,7 +711,8 @@ describe("openai.audioSpeech scene3 validation", () => {
 
   async function readmeScene3Section(): Promise<string> {
     const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
-    return readme.slice(readme.indexOf("`scene3` takes"), readme.indexOf("## Video generation"));
+    // The scene3 part ends where the next model's subsection (Inworld) begins.
+    return readme.slice(readme.indexOf("`scene3` takes"), readme.indexOf("### Inworld TTS 2"));
   }
 
   // What the README tells a developer about the text and the reference recordings.

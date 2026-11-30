@@ -310,6 +310,8 @@ const client = createGenerationClient({
 - `qwen-image-edit`
 - `qwen-audio-3.1-tts-flash`
 - `scene3`
+- `inworld-tts-2`
+- `inworld-tts-2-flash`
 - `gemini-3.1-flash-image-preview`
 - `kling-text-to-video`
 - `kling-image-to-video`
@@ -424,6 +426,7 @@ Each TTS request accepts exactly one non-empty text block and returns one URL au
 | Create a voice from a text-only description, without reference audio | `qwen-audio-3.1-tts-flash` with a `voice_prompt` |
 | Clone a voice from one reference recording | `qwen-audio-3.1-tts-flash`; pass one HTTP(S) reference URL and no `voice_prompt` |
 | Use a default voice, including a delegated choice expressed only as any, random, suitable, or natural | `qwen-audio-3.1-tts-flash` with no reference audio and no `voice_prompt` |
+| Speak in a named built-in voice, or with `speed` / `response_format` | `inworld-tts-2` (steerable) or `inworld-tts-2-flash` (fastest, cheapest) with `parameters.voice` |
 
 - Qwen: `voice_prompt` design OR one-reference clone via `qwen-audio-3.1-tts-flash`; with neither, a default voice speaks the text. Optional `parameters.instructions` directs how the whole text is spoken; with a designed or cloned voice, pace directions are followed and emotion directions had no measurable effect in tests. Optional `parameters.seed` (0 to 65535) is passed to the model; the same seed does not reproduce the same audio.
 - Scene 3: built-in voice or clone from up to 16 references, with delivery controls written in the text; use `scene3` when the user or an external policy names it.
@@ -539,6 +542,35 @@ await client.generate({
   model: "scene3",
   content: [{ type: "text", text: "Call 555-0100 at 9:30." }],
   parameters: { normalize: false },
+});
+```
+
+### Inworld TTS 2
+
+`inworld-tts-2` and `inworld-tts-2-flash` speak one text block of at most 4,000 characters in a built-in Inworld voice, in 200+ languages. `parameters.voice` is the voice id (case-sensitive, default `Dennis`); any voice speaks any language, a native one sounds most natural. Mandarin voices: `Xiaoyin`, `Mei`, `Jing`, `Xinyi` (female), `Ming`, `Yichen` (male). Japanese: `Hina`, `Asuka`, `Haruto`, `Satoshi`.
+
+Parameters:
+
+- `voice` (string): voice id, default `Dennis`.
+- `speed` (number, 0.5 to 1.5, optional): speaking rate.
+- `response_format` (`mp3`, `opus`, `flac`, `wav`, optional): 48 kHz mono, default `mp3`.
+- `instructions` (string, optional, `inworld-tts-2` only): natural-language direction for the whole text, written in English. In tests, Japanese directions were read aloud as part of the speech; Chinese ones were not. `inworld-tts-2-flash` refuses it.
+
+`inworld-tts-2` also takes delivery cues in the text: a bracketed instruction such as `[whisper]` or `[say playfully]` applies until the next one or `[reset]`; sounds such as `[laugh]`, `[sigh]`, `[cry]` play once where they stand; `<break time="1s" />` inserts a pause. `inworld-tts-2-flash` keeps the sounds and pauses and ignores the instructions. Write cues in English as well. Cues count toward the 4,000 characters and the price.
+
+Not supported: reference audio cloning, `voice_prompt`, `stream`.
+
+```ts
+await client.generate({
+  model: "inworld-tts-2",
+  content: [{ type: "text", text: "Lost again, little traveler? [laugh] Don't worry, I know every path here." }],
+  parameters: { voice: "Selene", instructions: "Playful and teasing, soft and a little mysterious." },
+});
+
+await client.generate({
+  model: "inworld-tts-2-flash",
+  content: [{ type: "text", text: "别怕，伤口已经不疼了吧？剩下的事情交给姐姐就好。" }],
+  parameters: { voice: "Xiaoyin", speed: 1.1 },
 });
 ```
 

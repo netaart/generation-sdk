@@ -1,0 +1,65 @@
+schema: neta.generation.model.v1
+model: inworld-tts-2
+title: Inworld TTS 2
+description: "Inworld's flagship speech model: a built-in voice by id, 200+ languages, up to 4,000 characters per
+  request. Direct the delivery with parameters.instructions for the whole text, or square-bracket cues in the text (see
+  the text input). Not supported: reference audio cloning, voice_prompt, stream."
+adapter:
+  type: openai.audioSpeech
+content:
+  input:
+    - type: text
+      required: true
+      min: 1
+      max: 1
+      description: Text to speak, at most 4,000 characters. A bracketed cue applies from where it is written until the next
+        cue or [reset], e.g. [whisper], [say playfully], [very slow]; sounds are one-off, e.g. [laugh], [sigh], [cry];
+        <break time="1s" /> inserts a pause. Write cues in English; Japanese cues were read aloud in tests. Cues count
+        toward the character limit and the price.
+parameters:
+  voice:
+    type: string
+    optional: true
+    default: Dennis
+    description: "Inworld voice id, case-sensitive. Any voice speaks any language, a native one sounds most natural.
+      Mandarin: Xiaoyin (gentle young female), Mei (polite young female), Jing (energetic young female), Xinyi (neutral
+      female narrator), Ming (calm young male), Yichen (calm middle-aged male). Japanese: Hina, Asuka (female), Haruto
+      (old male), Satoshi (dramatic male). English (examples): Dennis, Ashley, Ryan, Selene, Yuki, Timothy."
+  speed:
+    type: number
+    optional: true
+    min: 0.5
+    max: 1.5
+    description: Speaking rate, 0.5 to 1.5; default 1.0.
+  response_format:
+    type: string
+    optional: true
+    enum:
+      - mp3
+      - opus
+      - flac
+      - wav
+    description: Audio format, 48 kHz mono. Default mp3.
+  instructions:
+    type: string
+    optional: true
+    description: "Natural-language direction for how the whole text is spoken, e.g. speak slowly in a sad, quiet voice.
+      Write it in English: Japanese directions were read aloud in tests, Chinese ones were not."
+examples:
+  - title: Mandarin voice
+    request:
+      model: inworld-tts-2
+      content:
+        - type: text
+          text: 别怕，伤口已经不疼了吧？剩下的事情交给姐姐就好。
+      parameters:
+        voice: Xiaoyin
+  - title: Directed delivery
+    request:
+      model: inworld-tts-2
+      content:
+        - type: text
+          text: Lost again, little traveler? [laugh] Don't worry, I know every path here.
+      parameters:
+        voice: Selene
+        instructions: Playful and teasing, soft and a little mysterious.
