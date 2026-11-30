@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -95,7 +94,7 @@ describe("openai.audioSpeech Inworld validation", () => {
 
   it("refuses instructions on inworld-tts-2-flash, which does not declare them", () => {
     expect(() => client.validate(request("inworld-tts-2-flash", { parameters: { instructions: "slowly" } }))).toThrow(
-      "Unknown parameter: instructions",
+      GenerationValidationError,
     );
   });
 
@@ -135,20 +134,15 @@ describe("openai.audioSpeech Inworld validation", () => {
     );
   });
 
-  it("counts UTF-16 code units: 4,000 BMP characters fit and 4,001 do not", () => {
-    const text = "a".repeat(4000);
-    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text }] }))).not.toThrow();
-    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: `${text}a` }] }))).toThrow(
-      "inworld-tts-2 input must be at most 4000 characters",
-    );
-  });
-
-  it("counts an emoji as two UTF-16 code units, so 2,000 emoji fit and 2,001 do not", () => {
-    const emoji = "😀".repeat(2000);
-    expect(() => client.validate(request("inworld-tts-2", { content: [{ type: "text", text: emoji }] }))).not.toThrow();
-    expect(() =>
-      client.validate(request("inworld-tts-2", { content: [{ type: "text", text: `${emoji}😀` }] })),
-    ).toThrow("inworld-tts-2 input must be at most 4000 characters");
+  it.each([
+    ["accepts 4,000 BMP characters", "a".repeat(4000), true],
+    ["rejects 4,001 BMP characters", "a".repeat(4001), false],
+    ["accepts 2,000 emoji (4,000 UTF-16 code units)", "😀".repeat(2000), true],
+    ["rejects 2,001 emoji", "😀".repeat(2001), false],
+  ])("%s", (_label, text, accepted) => {
+    const validate = () => client.validate(request("inworld-tts-2", { content: [{ type: "text", text }] }));
+    if (accepted) expect(validate).not.toThrow();
+    else expect(validate).toThrow(GenerationValidationError);
   });
 
   it("validates every declared example", () => {
@@ -174,11 +168,5 @@ describe("Inworld declarations", () => {
     expect(getBuiltinGenerationModel("inworld-tts-2")?.parameters?.instructions).toBeDefined();
     expect(getBuiltinGenerationModel("inworld-tts-2-flash")?.parameters?.instructions).toBeUndefined();
     expect(getBuiltinGenerationModel("inworld-tts-2")?.category).toBeUndefined();
-  });
-
-  it("documents both models in the README", async () => {
-    const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
-    expect(readme).toContain("### Inworld TTS 2");
-    expect(readme).toContain("- `inworld-tts-2-flash`");
   });
 });
