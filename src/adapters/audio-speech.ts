@@ -11,8 +11,13 @@ const REQUEST_TIMEOUT_MS = 210_000;
 const QWEN_MODEL = "qwen-audio-3.1-tts-flash";
 const SCENE3_MODEL = "scene3";
 const SCENE3_MAX_REFERENCES = 16;
+const SCENE3_MAX_HISTORY = 1;
 // The cohub CLI marks reference recordings with this role; it says nothing either model needs, so it is not sent.
 const REFERENCE_AUDIO_ROLE = "reference_audio";
+// An earlier turn of the same series: its recording, with the line it spoke as meta.text. Sent as metadata.history.
+const HISTORY_AUDIO_ROLE = "history";
+const QWEN_AUDIO_ROLES: ReadonlySet<string> = new Set([REFERENCE_AUDIO_ROLE]);
+const SCENE3_AUDIO_ROLES: ReadonlySet<string> = new Set([REFERENCE_AUDIO_ROLE, HISTORY_AUDIO_ROLE]);
 
 type TextBlock = Extract<GenerationContentBlock, { type: "text" }>;
 type AudioBlock = Extract<GenerationContentBlock, { type: "audio" }>;
@@ -27,6 +32,10 @@ function textBlocks(input: ResolvedGenerationRequest): TextBlock[] {
 
 function audioBlocks(input: ResolvedGenerationRequest): AudioBlock[] {
   return input.request.content.filter((block): block is AudioBlock => block.type === "audio");
+}
+
+function isHistoryBlock(block: AudioBlock): boolean {
+  return block.meta?.role === HISTORY_AUDIO_ROLE;
 }
 
 function validateMetaKeys(
@@ -69,9 +78,9 @@ function validateCommonContent(input: ResolvedGenerationRequest): { text: TextBl
   return { text: texts[0], audio };
 }
 
-function validateAudioRole(model: string, block: AudioBlock): void {
+function validateAudioRole(model: string, block: AudioBlock, roles: ReadonlySet<string>): void {
   const role = block.meta?.role;
-  if (role !== undefined && role !== REFERENCE_AUDIO_ROLE) {
+  if (role !== undefined && !roles.has(role as string)) {
     throw new GenerationValidationError(`audio role is not supported by ${model}: ${String(role)}`);
   }
 }
@@ -86,7 +95,7 @@ function validateQwen(input: ResolvedGenerationRequest, text: TextBlock, audio: 
   validateMetaKeys("text content meta", text.meta, new Set());
   for (const block of audio) {
     validateMetaKeys("audio content meta", block.meta, new Set(["role"]));
-    validateAudioRole(input.declaration.model, block);
+    validateAudioRole(input.declaration.model, block, QWEN_AUDIO_ROLES);
   }
 
   const voicePrompt = input.meta.voice_prompt;
@@ -102,9 +111,16 @@ function validateQwen(input: ResolvedGenerationRequest, text: TextBlock, audio: 
 }
 
 function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]): void {
-  if (audio.length > SCENE3_MAX_REFERENCES) {
+  const references = audio.filter((block) => !isHistoryBlock(block));
+  if (references.length > SCENE3_MAX_REFERENCES) {
     throw new GenerationValidationError(
       `${input.declaration.model} supports at most ${SCENE3_MAX_REFERENCES} reference audios`,
+    );
+  }
+  const history = audio.filter((block) => isHistoryBlock(block));
+  if (history.length > SCENE3_MAX_HISTORY) {
+    throw new GenerationValidationError(
+      `${input.declaration.model} supports at most ${SCENE3_MAX_HISTORY} history turn`,
     );
   }
   validateMetaKeys("request.metadata", input.request.metadata, new Set());
@@ -112,10 +128,13 @@ function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio
   validateMetaKeys("text content meta", text.meta, new Set());
   for (const [index, block] of audio.entries()) {
     validateMetaKeys("audio content meta", block.meta, new Set(["text", "role"]));
-    validateAudioRole(input.declaration.model, block);
+    validateAudioRole(input.declaration.model, block, SCENE3_AUDIO_ROLES);
     const transcript = block.meta?.text;
     if (transcript !== undefined && (typeof transcript !== "string" || !transcript.trim())) {
       throw new GenerationValidationError(`audio content block ${index} meta.text must be a non-empty string`);
+    }
+    if (isHistoryBlock(block) && transcript === undefined) {
+      throw new GenerationValidationError(`audio content block ${index} with meta.role history needs meta.text`);
     }
   }
 }
@@ -142,18 +161,24 @@ function buildScene3Payload(
   text: TextBlock,
   audio: AudioBlock[],
 ): Record<string, unknown> {
-  const references = audio.map((block) => {
+  const references: Array<{ url: string; text?: string }> = [];
+  const history: Array<{ url: string; text?: string }> = [];
+  for (const block of audio) {
     if (block.source.type !== "url") throw new GenerationValidationError("Audio speech input was not validated");
     const transcript = block.meta?.text;
-    return {
+    const clip = {
       url: block.source.url.trim(),
       ...(typeof transcript === "string" ? { text: transcript.trim() } : {}),
     };
-  });
+    if (isHistoryBlock(block)) history.push(clip);
+    else references.push(clip);
+  }
   const metadata: Record<string, unknown> = {};
   if (references.length > 0) metadata.references = references;
+  if (history.length > 0) metadata.history = history;
   if (input.parameters.drama_value !== undefined) metadata.drama_value = input.parameters.drama_value;
   if (input.parameters.seed !== undefined) metadata.seed = input.parameters.seed;
+  if (input.parameters.normalize !== undefined) metadata.normalize = input.parameters.normalize;
 
   const payload: Record<string, unknown> = { model: SCENE3_MODEL, input: text.text };
   if (Object.keys(metadata).length > 0) payload.metadata = metadata;

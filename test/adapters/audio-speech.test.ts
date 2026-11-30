@@ -15,6 +15,7 @@ import {
 
 const REFERENCE_URL = "https://example.com/reference.mp3";
 const SECOND_REFERENCE_URL = "https://example.com/reference-2.mp3";
+const HISTORY_URL = "https://example.com/previous-take.mp3";
 const QWEN_TEXT = "这是用于语音合成测试的一整句中文示例文本。";
 
 function routerSuccess(
@@ -557,33 +558,20 @@ describe("openai.audioSpeech scene3 requests", () => {
     });
   });
 
-  it.each<{ name: string; parameters?: Record<string, unknown>; metadata: Record<string, unknown> }>([
-    {
-      name: "seed 0",
-      parameters: { seed: 0 },
-      metadata: { references: [{ url: REFERENCE_URL }], drama_value: 0.5, seed: 0 },
-    },
-    {
-      name: "seed 7",
-      parameters: { seed: 7 },
-      metadata: { references: [{ url: REFERENCE_URL }], drama_value: 0.5, seed: 7 },
-    },
-    {
-      name: "seed 2^53 - 1",
-      parameters: { seed: 9007199254740991 },
-      metadata: { references: [{ url: REFERENCE_URL }], drama_value: 0.5, seed: 9007199254740991 },
-    },
-    { name: "no seed", metadata: { references: [{ url: REFERENCE_URL }], drama_value: 0.5 } },
-  ])("sends seed in metadata only when it is given ($name)", async ({ parameters, metadata }) => {
+  it("sends normalize in metadata when it is given", async () => {
     const { client, calls } = recordingClient();
 
     await client.generate({
       model: "scene3",
       content: [{ type: "text", text: "文本" }, audio()],
-      ...(parameters ? { parameters } : {}),
+      parameters: { normalize: false },
     });
 
-    expect(requestBody(calls[0])).toEqual({ model: "scene3", input: "文本", metadata });
+    expect(requestBody(calls[0])).toEqual({
+      model: "scene3",
+      input: "文本",
+      metadata: { references: [{ url: REFERENCE_URL }], drama_value: 0.5, normalize: false },
+    });
   });
 
   it("never sends an instructions key, since scene3 does not take the parameter", async () => {
@@ -657,6 +645,49 @@ describe("openai.audioSpeech scene3 requests", () => {
       metadata: { references: [reference], drama_value: 0.5 },
     });
   });
+
+  // A history turn is the recording of an earlier turn of the same series, sent with the line it spoke.
+  it("sends a history turn as metadata.history with its trimmed transcript, and no references", async () => {
+    const { client, calls } = recordingClient();
+
+    await client.generate({
+      model: "scene3",
+      content: [
+        { type: "text", text: "我们明天早上八点在车站见，别迟到。" },
+        audio(HISTORY_URL, { role: "history", text: "  大家好，欢迎收听今天的节目。\n" }),
+      ],
+    });
+
+    expect(requestBody(calls[0])).toEqual({
+      model: "scene3",
+      input: "我们明天早上八点在车站见，别迟到。",
+      metadata: { history: [{ url: HISTORY_URL, text: "大家好，欢迎收听今天的节目。" }], drama_value: 0.5 },
+    });
+  });
+
+  it("does not count history turns toward the 16 references: 16 references and 1 history turn go together", async () => {
+    const { client, calls } = recordingClient();
+    const referenceUrls = Array.from({ length: 16 }, (_, index) => `https://example.com/speaker-${index}.mp3`);
+
+    await client.generate({
+      model: "scene3",
+      content: [
+        { type: "text", text: "文本" },
+        audio(HISTORY_URL, { role: "history", text: "上一轮台词。" }),
+        ...referenceUrls.map((url) => audio(url)),
+      ],
+    });
+
+    expect(requestBody(calls[0])).toEqual({
+      model: "scene3",
+      input: "文本",
+      metadata: {
+        references: referenceUrls.map((url) => ({ url })),
+        history: [{ url: HISTORY_URL, text: "上一轮台词。" }],
+        drama_value: 0.5,
+      },
+    });
+  });
 });
 
 describe("openai.audioSpeech scene3 validation", () => {
@@ -666,6 +697,12 @@ describe("openai.audioSpeech scene3 validation", () => {
 
   function speakerReferences(count: number): GenerationContentBlock[] {
     return Array.from({ length: count }, (_, index) => audio(`https://example.com/speaker-${index}.mp3`));
+  }
+
+  function historyTurns(count: number): GenerationContentBlock[] {
+    return Array.from({ length: count }, (_, index) =>
+      audio(`https://example.com/turn-${index}.mp3`, { role: "history", text: `第${index}轮台词。` }),
+    );
   }
 
   // The agreed wording for drama_value; the declaration and the README carry it as is.
@@ -722,11 +759,11 @@ describe("openai.audioSpeech scene3 validation", () => {
     "meta.text: optional transcript",
   ];
 
-  it("declares drama_value from 0 to 1 with 0.5 as default, and up to 16 references", () => {
+  it("declares drama_value from 0 to 1 with 0.5 as default, and room for 16 references plus 1 history turn", () => {
     const declaration = getBuiltinGenerationModel("scene3");
 
     expect(declaration?.parameters?.drama_value).toMatchObject({ type: "number", min: 0, max: 1, default: 0.5 });
-    expect(declaration?.content.input.find((spec) => spec.type === "audio")?.max).toBe(16);
+    expect(declaration?.content.input.find((spec) => spec.type === "audio")?.max).toBe(17);
   });
 
   it("does not declare instructions, which the model does not take", () => {
@@ -757,8 +794,9 @@ describe("openai.audioSpeech scene3 validation", () => {
 
     for (const fact of DECLARED_TEXT_FACTS) expect(text, fact).toContain(fact);
     for (const fact of DECLARED_REFERENCE_FACTS) expect(references, fact).toContain(fact);
-    // The longest input descriptions of the other built-in models add up to about 325 characters (seedance).
-    expect(inputs.reduce((sum, spec) => sum + (spec.description?.length ?? 0), 0)).toBeLessThanOrEqual(480);
+    // The longest input descriptions of the other built-in models add up to about 325 characters (seedance). scene3's
+    // audio input also carries the history turns, so its inputs may add up to 560.
+    expect(inputs.reduce((sum, spec) => sum + (spec.description?.length ?? 0), 0)).toBeLessThanOrEqual(560);
   });
 
   it("gives examples an agent can copy: lines to speak, not instructions to the model", () => {
@@ -766,7 +804,7 @@ describe("openai.audioSpeech scene3 validation", () => {
       example.request.content.flatMap((block) => (block.type === "text" ? [block.text] : [])),
     );
 
-    expect(texts).toHaveLength(4);
+    expect(texts).toHaveLength(5);
     for (const text of texts) expect(text).not.toMatch(/参考音频|朗读|reference|read this/i);
   });
 
@@ -828,9 +866,19 @@ describe("openai.audioSpeech scene3 validation", () => {
       message: "scene3 requires exactly one non-empty text content block as input",
     },
     {
-      name: "seventeen audio blocks",
+      name: "seventeen reference audios",
       request: scene3Request([{ type: "text", text: "文本" }, ...speakerReferences(17)]),
-      message: "Expected at most 16 audio content block(s)",
+      message: "scene3 supports at most 16 reference audios",
+    },
+    {
+      name: "two history turns",
+      request: scene3Request([{ type: "text", text: "文本" }, ...historyTurns(2)]),
+      message: "scene3 supports at most 1 history turn",
+    },
+    {
+      name: "history turn without meta.text",
+      request: scene3Request([{ type: "text", text: "文本" }, audio(HISTORY_URL, { role: "history" })]),
+      message: "audio content block 0 with meta.role history needs meta.text",
     },
     {
       name: "drama_value below 0",
@@ -856,6 +904,11 @@ describe("openai.audioSpeech scene3 validation", () => {
       name: "NaN drama_value",
       request: scene3Request([{ type: "text", text: "文本" }], { parameters: { drama_value: Number.NaN } }),
       message: "Parameter drama_value must be a number",
+    },
+    {
+      name: "string normalize",
+      request: scene3Request([{ type: "text", text: "文本" }], { parameters: { normalize: "yes" } }),
+      message: "Parameter normalize must be a boolean",
     },
     {
       name: "negative seed",

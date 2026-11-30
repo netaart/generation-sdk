@@ -823,10 +823,11 @@ const audioSpeechModels = [
         {
           type: "audio",
           required: false,
-          max: 16,
+          max: 17,
           sources: ["url"],
+          roles: ["reference_audio", "history"],
           description:
-            "Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices speaker N; otherwise they form one voice. meta.text: optional transcript. Dependency: use prior generated audio.",
+            "Clone: up to 16 reference URLs, best at 1-20 s each. With <|speaker:N|>, recording N (from 0) voices speaker N; otherwise they form one voice. meta.text: optional transcript. Use meta.role history for the previous turn (at most 1), with its meta.text. Dependency: use prior generated audio.",
         },
       ],
     },
@@ -847,6 +848,12 @@ const audioSpeechModels = [
         // 2^53 - 1: a larger seed would not survive the gateway's float64 round trip, and the gateway rejects it.
         max: Number.MAX_SAFE_INTEGER,
         description: "Random seed for reproducibility.",
+      },
+      normalize: {
+        type: "boolean",
+        optional: true,
+        description:
+          "Rewrites text the speech model would misread, such as numbers, dates or units, into the words to speak; Chinese and English only. Bracketed cues, speaker tags and punctuation are never changed. false speaks the text as sent. Left out, the service default applies (on).",
       },
     },
     examples: [
@@ -882,6 +889,20 @@ const audioSpeechModels = [
               type: "audio",
               source: { type: "url", url: "https://example.com/reference.mp3" },
               meta: { text: "大家好，欢迎收听今天的节目。" },
+            },
+          ],
+        },
+      },
+      {
+        title: "Next line of a series, continuing the previous take",
+        request: {
+          model: "scene3",
+          content: [
+            { type: "text", text: "好的，那我们明天早上八点在车站见。" },
+            {
+              type: "audio",
+              source: { type: "url", url: "https://example.com/previous-take.mp3" },
+              meta: { role: "history", text: "明天的安排大家都记清楚了吗？" },
             },
           ],
         },
