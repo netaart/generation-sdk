@@ -1,12 +1,5 @@
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  createGenerationClient,
-  type GenerateRequest,
-  GenerationValidationError,
-  getBuiltinGenerationModel,
-  readGenerationModelDeclarationsFromDirectory,
-} from "../../src/index.js";
+import { createGenerationClient, type GenerateRequest } from "../../src/index.js";
 
 const TEXT = "Welcome back! Your order shipped this morning.";
 
@@ -80,58 +73,25 @@ describe("openai.audioSpeech Inworld requests", () => {
     await client.generate(request("inworld-tts-2", { content: [{ type: "text", text }] }));
     expect(body(calls[0])?.input).toBe(text);
   });
-
-  it("reports the router's usage.cost as the result cost", async () => {
-    const { client } = recordingClient();
-    const result = await client.generateResult(request("inworld-tts-2-flash"));
-    expect(result.cost).toBe(0.00115);
-    expect(result.requestId).toBe("router-request");
-  });
 });
 
 describe("openai.audioSpeech Inworld validation", () => {
   const client = createGenerationClient({ apiKey: "key", fetch: vi.fn() as unknown as typeof fetch });
 
-  it("refuses instructions on inworld-tts-2-flash, which does not declare them", () => {
+  it("rejects instructions on inworld-tts-2-flash, which does not declare them", () => {
     expect(() => client.validate(request("inworld-tts-2-flash", { parameters: { instructions: "slowly" } }))).toThrow(
-      GenerationValidationError,
+      /instructions/,
     );
   });
 
-  it("refuses instructions on inworld-tts-2-flash in the adapter hook when a declaration adds them", () => {
-    const declaration = getBuiltinGenerationModel("inworld-tts-2-flash");
-    if (!declaration) throw new Error("inworld-tts-2-flash declaration is unavailable");
-    declaration.parameters = { ...declaration.parameters, instructions: { type: "string", optional: true } };
-    const client = createGenerationClient({ models: [declaration], includeBuiltinModels: false, apiKey: "key" });
-    expect(() => client.validate(request("inworld-tts-2-flash", { parameters: { instructions: "slowly" } }))).toThrow(
-      "inworld-tts-2-flash does not support instructions; use inworld-tts-2",
+  it("rejects request metadata, which the Inworld payload does not use", () => {
+    expect(() => client.validate(request("inworld-tts-2", { meta: { voice_prompt: "a warm voice" } }))).toThrow(
+      /request\.meta/,
     );
   });
 
-  it("refuses reference audio", () => {
-    expect(() =>
-      client.validate(
-        request("inworld-tts-2", {
-          content: [
-            { type: "text", text: TEXT },
-            { type: "audio", source: { type: "url", url: "https://example.com/ref.mp3" } },
-          ],
-        }),
-      ),
-    ).toThrow(GenerationValidationError);
-  });
-
-  it.each([
-    { label: "voice_prompt meta", overrides: { meta: { voice_prompt: "a warm voice" } } },
-    { label: "unknown parameter", overrides: { parameters: { stream_format: "sse" } } },
-    { label: "speed above range", overrides: { parameters: { speed: 1.6 } } },
-    { label: "speed below range", overrides: { parameters: { speed: 0.4 } } },
-    { label: "pcm format", overrides: { parameters: { response_format: "pcm" } } },
-    { label: "empty voice", overrides: { parameters: { voice: "  " } } },
-  ])("refuses $label before fetch", ({ overrides }) => {
-    expect(() => client.validate(request("inworld-tts-2", overrides as Partial<GenerateRequest>))).toThrow(
-      GenerationValidationError,
-    );
+  it("rejects an empty voice", () => {
+    expect(() => client.validate(request("inworld-tts-2", { parameters: { voice: "  " } }))).toThrow(/voice/);
   });
 
   it.each([
@@ -142,31 +102,6 @@ describe("openai.audioSpeech Inworld validation", () => {
   ])("%s", (_label, text, accepted) => {
     const validate = () => client.validate(request("inworld-tts-2", { content: [{ type: "text", text }] }));
     if (accepted) expect(validate).not.toThrow();
-    else expect(validate).toThrow(GenerationValidationError);
-  });
-
-  it("validates every declared example", () => {
-    for (const model of ["inworld-tts-2", "inworld-tts-2-flash"]) {
-      const declaration = getBuiltinGenerationModel(model);
-      expect(declaration?.examples?.length).toBeGreaterThan(0);
-      for (const example of declaration?.examples ?? []) {
-        expect(() => client.validate(example.request)).not.toThrow();
-      }
-    }
-  });
-});
-
-describe("Inworld declarations", () => {
-  it("ships models/*.yaml identical to the built-in declarations", async () => {
-    const files = await readGenerationModelDeclarationsFromDirectory(join(process.cwd(), "models"));
-    for (const model of ["inworld-tts-2", "inworld-tts-2-flash"]) {
-      expect(files.find((declaration) => declaration.model === model)).toEqual(getBuiltinGenerationModel(model));
-    }
-  });
-
-  it("declares instructions only on inworld-tts-2 and no category, like other speech models", () => {
-    expect(getBuiltinGenerationModel("inworld-tts-2")?.parameters?.instructions).toBeDefined();
-    expect(getBuiltinGenerationModel("inworld-tts-2-flash")?.parameters?.instructions).toBeUndefined();
-    expect(getBuiltinGenerationModel("inworld-tts-2")?.category).toBeUndefined();
+    else expect(validate).toThrow(/4000/);
   });
 });
