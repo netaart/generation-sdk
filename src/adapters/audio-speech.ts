@@ -146,11 +146,8 @@ function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio
   }
 }
 
-function validateInworld(input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]): void {
+function validateInworld(input: ResolvedGenerationRequest, text: TextBlock): void {
   const model = input.declaration.model;
-  if (audio.length > 0) {
-    throw new GenerationValidationError(`${model} does not take reference audio; pass a voice id in parameters.voice`);
-  }
   validateMetaKeys("request.metadata", input.request.metadata, new Set());
   validateMetaKeys("request.meta", input.request.meta, new Set());
   validateMetaKeys("text content meta", text.meta, new Set());
@@ -172,7 +169,7 @@ function validateInworld(input: ResolvedGenerationRequest, text: TextBlock, audi
 function validateAudioSpeechRequest(input: ResolvedGenerationRequest): void {
   const { text, audio } = validateCommonContent(input);
   if (INWORLD_MODELS.has(input.declaration.model)) {
-    validateInworld(input, text, audio);
+    validateInworld(input, text);
     return;
   }
   if (input.declaration.model === QWEN_MODEL) {
