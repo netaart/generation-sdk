@@ -6,12 +6,14 @@ description: "Inworld's fastest, cheapest speech model: a built-in voice by id, 
   [laugh] still work. Not supported: reference audio cloning, voice_prompt, stream."
 adapter:
   type: openai.audioSpeech
+  dialect: openai
 content:
   input:
     - type: text
       required: true
       min: 1
       max: 1
+      maxChars: 4000
       description: Text to speak, at most 4,000 characters. Non-verbal sounds such as [laugh], [sigh] and <break time="1s" />
         pauses work; other bracketed cues are ignored.
 parameters:

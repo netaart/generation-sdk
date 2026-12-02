@@ -915,6 +915,9 @@ Parameter specs have `type` `string`, `number`, `integer`, `boolean`, or `array`
 `max`, and `multipleOf`. An array declares `items`, either a string with an optional `enum` or an integer with optional
 `min` and `max`, plus optional `min` and `max` item counts and `unique`.
 
+A text content spec may set `maxChars`; each text block longer than that many UTF-16 code units is rejected before a
+provider call (JavaScript `String.length`: most characters count as one, many emoji as two).
+
 A model with several functions declares them in `operations`, and its string parameter `operation` selects one per
 request, so `operation` is required unless it declares a `default`. The `enum` of `operation` lists the operation names
 in the order of `operations`. Each operation may declare a `title`, a `description`, `content.input`, and `parameters`,
@@ -994,6 +997,13 @@ Built-in adapters:
 - `suno.tasks`
 - `meshy.tasks`
 - `newapi.audioGenerations`
+
+`openai.audioSpeech` follows the OpenAI `/v1/audio/speech` request shape: `model`, `input`, and every parameter the
+declaration resolves (for the Inworld models: `voice`, `speed`, `response_format`, `instructions`). The built-in
+`qwen-audio-3.1-tts-flash` and `scene3` models use a different payload on the same endpoint, so their declarations set
+`adapter.dialect` to `qwen` or `scene3`. A custom OpenAI-compatible speech model only needs `dialect: openai` in its
+declaration; no adapter code is involved. A declaration without `dialect` that uses either built-in model name is still
+recognized for backward compatibility.
 
 You can register custom adapters:
 

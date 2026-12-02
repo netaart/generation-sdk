@@ -71,6 +71,8 @@ export type GenerationContentSpec = {
   roles?: string[];
   roleRequired?: boolean;
   merge?: "newline" | "space" | "concat";
+  /** Maximum length of each text block, counted in UTF-16 code units (JavaScript `String.length`). */
+  maxChars?: number;
   meta?: Record<string, unknown>;
   description?: string;
 };

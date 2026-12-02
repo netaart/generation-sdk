@@ -1,9 +1,13 @@
 schema: neta.generation.model.v1
 model: qwen-audio-3.1-tts-flash
 title: Qwen Audio 3.1 TTS Flash
-description: "Modes: voice_prompt design OR one-reference clone, each with the optional instructions parameter for how the whole text is spoken. With neither, a default voice speaks the text. Not supported: speed, response_format, voice, stream, or a separate language parameter. Conflict: ask user; never combine/reinterpret. Dependency: clone prior generated audio."
+description: "Modes: voice_prompt design OR one-reference clone, each with the optional instructions parameter for how
+  the whole text is spoken. With neither, a default voice speaks the text. Not supported: speed, response_format, voice,
+  stream, or a separate language parameter. Conflict: ask user; never combine/reinterpret. Dependency: clone prior
+  generated audio."
 adapter:
   type: openai.audioSpeech
+  dialect: qwen
 content:
   input:
     - type: text
@@ -27,7 +31,8 @@ parameters:
   instructions:
     type: string
     optional: true
-    description: Natural-language direction for how the whole text is spoken. With a designed or cloned voice, pace directions are followed; emotion directions had no measurable effect in tests.
+    description: Natural-language direction for how the whole text is spoken. With a designed or cloned voice, pace
+      directions are followed; emotion directions had no measurable effect in tests.
   seed:
     type: integer
     optional: true

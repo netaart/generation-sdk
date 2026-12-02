@@ -37,6 +37,13 @@ export function validateGenerationContent(
       );
     }
 
+    if (block.type === "text" && spec.maxChars !== undefined) {
+      const length = typeof block.text === "string" ? block.text.length : 0;
+      if (length > spec.maxChars) {
+        throw new GenerationValidationError(`${declaration.model} input must be at most ${spec.maxChars} characters`);
+      }
+    }
+
     const role = getRole(block);
     if (spec.roleRequired && (typeof role !== "string" || role.length === 0)) {
       throw new GenerationValidationError(`${block.type} role is required by ${declaration.model}`);

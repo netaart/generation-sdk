@@ -1,4 +1,4 @@
-import { GenerationProviderError, GenerationValidationError } from "../errors.js";
+import { GenerationConfigError, GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import type {
   GenerationAdapter,
@@ -8,15 +8,6 @@ import type {
 } from "../types.js";
 
 const REQUEST_TIMEOUT_MS = 210_000;
-const QWEN_MODEL = "qwen-audio-3.1-tts-flash";
-const SCENE3_MODEL = "scene3";
-// Inworld TTS through new-api's OpenAI-compatible /v1/audio/speech. Built-in or workspace voices by id;
-// no reference cloning here. Only inworld-tts-2 takes instructions (flash ignores them upstream, so refuse).
-const INWORLD_MODELS: ReadonlyMap<string, { instructions: boolean }> = new Map([
-  ["inworld-tts-2", { instructions: true }],
-  ["inworld-tts-2-flash", { instructions: false }],
-]);
-const INWORLD_MAX_INPUT_CHARS = 4000;
 const SCENE3_MAX_REFERENCES = 16;
 const SCENE3_MAX_HISTORY = 1;
 // The cohub CLI marks reference recordings with this role; it says nothing either model needs, so it is not sent.
@@ -25,6 +16,7 @@ const REFERENCE_AUDIO_ROLE = "reference_audio";
 const HISTORY_AUDIO_ROLE = "history";
 const QWEN_AUDIO_ROLES: ReadonlySet<string> = new Set([REFERENCE_AUDIO_ROLE]);
 const SCENE3_AUDIO_ROLES: ReadonlySet<string> = new Set([REFERENCE_AUDIO_ROLE, HISTORY_AUDIO_ROLE]);
+const NO_META_KEYS: ReadonlySet<string> = new Set();
 
 type TextBlock = Extract<GenerationContentBlock, { type: "text" }>;
 type AudioBlock = Extract<GenerationContentBlock, { type: "audio" }>;
@@ -146,41 +138,19 @@ function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio
   }
 }
 
-function validateInworld(input: ResolvedGenerationRequest, text: TextBlock): void {
-  const model = input.declaration.model;
-  validateMetaKeys("request.metadata", input.request.metadata, new Set());
-  validateMetaKeys("request.meta", input.request.meta, new Set());
-  validateMetaKeys("text content meta", text.meta, new Set());
-  // Inworld counts UTF-16 code units (JavaScript String.length), for both the request limit and billed usage;
-  // some emoji count as two.
-  if (text.text.length > INWORLD_MAX_INPUT_CHARS) {
-    throw new GenerationValidationError(`${model} input must be at most ${INWORLD_MAX_INPUT_CHARS} characters`);
-  }
+function validateStandardSpeech(input: ResolvedGenerationRequest, text: TextBlock): void {
+  validateMetaKeys("request.metadata", input.request.metadata, NO_META_KEYS);
+  validateMetaKeys("request.meta", input.request.meta, NO_META_KEYS);
+  validateMetaKeys("text content meta", text.meta, NO_META_KEYS);
   const voice = input.parameters.voice;
-  if (typeof voice !== "string" || !voice.trim()) {
-    throw new GenerationValidationError(`${model} parameters.voice must be a non-empty voice id`);
-  }
-  const instructions = input.parameters.instructions;
-  if (instructions !== undefined && !INWORLD_MODELS.get(model)?.instructions) {
-    throw new GenerationValidationError(`${model} does not support instructions; use inworld-tts-2`);
+  if (voice !== undefined && (typeof voice !== "string" || !voice.trim())) {
+    throw new GenerationValidationError(`${input.declaration.model} parameters.voice must be a non-empty voice id`);
   }
 }
 
 function validateAudioSpeechRequest(input: ResolvedGenerationRequest): void {
   const { text, audio } = validateCommonContent(input);
-  if (INWORLD_MODELS.has(input.declaration.model)) {
-    validateInworld(input, text);
-    return;
-  }
-  if (input.declaration.model === QWEN_MODEL) {
-    validateQwen(input, text, audio);
-    return;
-  }
-  if (input.declaration.model === SCENE3_MODEL) {
-    validateScene3(input, text, audio);
-    return;
-  }
-  throw new GenerationValidationError(`Unsupported audio speech model: ${input.declaration.model}`);
+  speechDialect(input).validate(input, text, audio);
 }
 
 function requestIdFromHeaders(headers: Headers): string | undefined {
@@ -211,30 +181,16 @@ function buildScene3Payload(
   if (input.parameters.seed !== undefined) metadata.seed = input.parameters.seed;
   if (input.parameters.normalize !== undefined) metadata.normalize = input.parameters.normalize;
 
-  const payload: Record<string, unknown> = { model: SCENE3_MODEL, input: text.text };
+  const payload: Record<string, unknown> = { model: input.declaration.model, input: text.text };
   if (Object.keys(metadata).length > 0) payload.metadata = metadata;
   return payload;
 }
 
-function buildInworldPayload(input: ResolvedGenerationRequest, text: TextBlock): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
-    model: input.declaration.model,
-    input: text.text,
-    voice: String(input.parameters.voice).trim(),
-  };
-  if (input.parameters.speed !== undefined) payload.speed = input.parameters.speed;
-  if (input.parameters.response_format !== undefined) payload.response_format = input.parameters.response_format;
-  const instructions = input.parameters.instructions;
-  if (typeof instructions === "string" && instructions.trim()) payload.instructions = instructions.trim();
-  return payload;
-}
-
-function buildPayload(input: ResolvedGenerationRequest): Record<string, unknown> {
-  const text = textBlocks(input)[0];
-  if (!text) throw new GenerationValidationError("Audio speech input was not validated");
-  const audio = audioBlocks(input);
-  if (input.declaration.model === SCENE3_MODEL) return buildScene3Payload(input, text, audio);
-  if (INWORLD_MODELS.has(input.declaration.model)) return buildInworldPayload(input, text);
+function buildQwenPayload(
+  input: ResolvedGenerationRequest,
+  text: TextBlock,
+  audio: AudioBlock[],
+): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     model: input.declaration.model,
     input: text.text,
@@ -250,6 +206,68 @@ function buildPayload(input: ResolvedGenerationRequest): Record<string, unknown>
   const instructions = input.parameters.instructions;
   if (typeof instructions === "string" && instructions.trim()) payload.instructions = instructions.trim();
   return payload;
+}
+
+function buildStandardSpeech(input: ResolvedGenerationRequest, text: TextBlock): Record<string, unknown> {
+  const body: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input.parameters)) {
+    if (key === "operation" || value === undefined) continue;
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed) body[key] = trimmed;
+    } else {
+      body[key] = value;
+    }
+  }
+  return { ...body, model: input.declaration.model, input: text.text };
+}
+
+type SpeechDialect = {
+  validate: (input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]) => void;
+  build: (input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]) => Record<string, unknown>;
+};
+
+const SPEECH_DIALECTS: Record<string, SpeechDialect> = {
+  openai: { validate: validateStandardSpeech, build: buildStandardSpeech },
+  qwen: { validate: validateQwen, build: buildQwenPayload },
+  scene3: { validate: validateScene3, build: buildScene3Payload },
+};
+
+// Declarations written before adapter.dialect existed still resolve by model name. New declarations set
+// adapter.dialect explicitly, so adding an OpenAI-compatible speech model needs no change here.
+// The Inworld entries cover declarations exported from the temporary model-scoped SDK release (0.2.x); they keep
+// working here but lose the client-side 4,000-character pre-check until regenerated with `dialect: openai` and
+// `maxChars: 4000` (the provider still enforces the limit).
+const LEGACY_MODEL_DIALECTS: Readonly<Record<string, string>> = {
+  "qwen-audio-3.1-tts-flash": "qwen",
+  scene3: "scene3",
+  "inworld-tts-2": "openai",
+  "inworld-tts-2-flash": "openai",
+};
+
+function speechDialect(input: ResolvedGenerationRequest): SpeechDialect {
+  const configured = input.declaration.adapter.dialect;
+  if (configured !== undefined) {
+    const dialect = typeof configured === "string" ? SPEECH_DIALECTS[configured] : undefined;
+    if (!dialect) {
+      throw new GenerationConfigError(
+        `Unsupported audio speech dialect for ${input.declaration.model}: ${String(configured)}`,
+      );
+    }
+    return dialect;
+  }
+  const legacy = LEGACY_MODEL_DIALECTS[input.declaration.model];
+  if (legacy) {
+    const dialect = SPEECH_DIALECTS[legacy];
+    if (dialect) return dialect;
+  }
+  throw new GenerationValidationError(`Unsupported audio speech model: ${input.declaration.model}`);
+}
+
+function buildPayload(input: ResolvedGenerationRequest): Record<string, unknown> {
+  const text = textBlocks(input)[0];
+  if (!text) throw new GenerationValidationError("Audio speech input was not validated");
+  return speechDialect(input).build(input, text, audioBlocks(input));
 }
 
 function parseJson(rawBody: string): unknown {
