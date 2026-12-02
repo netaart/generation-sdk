@@ -1,0 +1,107 @@
+import { describe, expect, it, vi } from "vitest";
+import { createGenerationClient, type GenerateRequest } from "../../src/index.js";
+
+const TEXT = "Welcome back! Your order shipped this morning.";
+
+function routerSuccess(body: Record<string, unknown> = {}): Response {
+  return new Response(
+    JSON.stringify({
+      url: "https://router-files.neta.art/files/request/output.mp3",
+      content_type: "audio/mpeg",
+      media_type: "audio",
+      size: 23424,
+      usage: { cost: 0.00115 },
+      ...body,
+    }),
+    { status: 200, headers: { "content-type": "application/json", "x-request-id": "router-request" } },
+  );
+}
+
+function recordingClient(responseFactory: () => Response = () => routerSuccess()) {
+  const calls: Array<{ url: string; init: RequestInit }> = [];
+  const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return responseFactory();
+  };
+  return { calls, client: createGenerationClient({ apiKey: "secret-key", fetch: fetchMock as typeof fetch }) };
+}
+
+function body(call: { init: RequestInit } | undefined): Record<string, unknown> {
+  return JSON.parse(String(call?.init.body)) as Record<string, unknown>;
+}
+
+function request(model: string, overrides: Partial<GenerateRequest> = {}): GenerateRequest {
+  return { model, content: [{ type: "text", text: TEXT }], ...overrides };
+}
+
+describe("openai.audioSpeech Inworld requests", () => {
+  it.each(["inworld-tts-2", "inworld-tts-2-flash"])("%s sends the declared default voice", async (model) => {
+    const { client, calls } = recordingClient();
+    const output = await client.generate(request(model));
+
+    expect(calls[0]?.url).toBe("https://router.neta.art/v1/audio/speech");
+    expect(body(calls[0])).toEqual({ model, input: TEXT, voice: "Dennis" });
+    expect(output).toEqual([
+      {
+        type: "audio",
+        source: { type: "url", url: "https://router-files.neta.art/files/request/output.mp3" },
+        meta: { content_type: "audio/mpeg", size: 23424, request_id: "router-request" },
+      },
+    ]);
+  });
+
+  it("sends voice, speed, response_format and trimmed instructions on inworld-tts-2", async () => {
+    const { client, calls } = recordingClient();
+    await client.generate(
+      request("inworld-tts-2", {
+        parameters: { voice: " Xiaoyin ", speed: 1.2, response_format: "wav", instructions: "  温柔一点。\n" },
+      }),
+    );
+    expect(body(calls[0])).toEqual({
+      model: "inworld-tts-2",
+      input: TEXT,
+      voice: "Xiaoyin",
+      speed: 1.2,
+      response_format: "wav",
+      instructions: "温柔一点。",
+    });
+  });
+
+  it("keeps the text exactly as written, cues included", async () => {
+    const { client, calls } = recordingClient();
+    const text = '  [whisper] Quiet now. <break time="1s" /> [laugh] Gotcha.\n';
+    await client.generate(request("inworld-tts-2", { content: [{ type: "text", text }] }));
+    expect(body(calls[0])?.input).toBe(text);
+  });
+});
+
+describe("openai.audioSpeech Inworld validation", () => {
+  const client = createGenerationClient({ apiKey: "key", fetch: vi.fn() as unknown as typeof fetch });
+
+  it("rejects instructions on inworld-tts-2-flash, which does not declare them", () => {
+    expect(() => client.validate(request("inworld-tts-2-flash", { parameters: { instructions: "slowly" } }))).toThrow(
+      /instructions/,
+    );
+  });
+
+  it("rejects request metadata, which the Inworld payload does not use", () => {
+    expect(() => client.validate(request("inworld-tts-2", { meta: { voice_prompt: "a warm voice" } }))).toThrow(
+      /request\.meta/,
+    );
+  });
+
+  it("rejects an empty voice", () => {
+    expect(() => client.validate(request("inworld-tts-2", { parameters: { voice: "  " } }))).toThrow(/voice/);
+  });
+
+  it.each([
+    ["accepts 4,000 BMP characters", "a".repeat(4000), true],
+    ["rejects 4,001 BMP characters", "a".repeat(4001), false],
+    ["accepts 2,000 emoji (4,000 UTF-16 code units)", "😀".repeat(2000), true],
+    ["rejects 2,001 emoji", "😀".repeat(2001), false],
+  ])("%s", (_label, text, accepted) => {
+    const validate = () => client.validate(request("inworld-tts-2", { content: [{ type: "text", text }] }));
+    if (accepted) expect(validate).not.toThrow();
+    else expect(validate).toThrow(/4000/);
+  });
+});

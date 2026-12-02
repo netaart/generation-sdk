@@ -711,7 +711,10 @@ describe("openai.audioSpeech scene3 validation", () => {
 
   async function readmeScene3Section(): Promise<string> {
     const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
-    return readme.slice(readme.indexOf("`scene3` takes"), readme.indexOf("## Video generation"));
+    const start = readme.indexOf("`scene3` takes");
+    const rest = readme.slice(start);
+    const nextHeading = rest.search(/\n### /);
+    return nextHeading === -1 ? rest : rest.slice(0, nextHeading);
   }
 
   // What the README tells a developer about the text and the reference recordings.
@@ -992,6 +995,13 @@ describe("openai.audioSpeech scene3 validation", () => {
 });
 
 describe("openai.audioSpeech adapter success responses", () => {
+  it("reports the router's usage.cost as the result cost", async () => {
+    const fetchMock = async () => routerSuccess({ usage: { cost: 0.00115 } });
+    const client = createGenerationClient({ apiKey: "key", fetch: fetchMock as typeof fetch });
+    const result = await client.generateResult(qwenDesignRequest());
+    expect(result.cost).toBe(0.00115);
+  });
+
   it("captures request ID headers in result metadata with the documented priority", async () => {
     const fetchMock = async () =>
       routerSuccess(
