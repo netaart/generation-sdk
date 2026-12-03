@@ -5,6 +5,7 @@ import {
   GenerationValidationError,
 } from "../errors.js";
 import { fetchTextWithTimeout, joinUrl } from "../http.js";
+import { extractGenerationResultFields, extractGenerationResultHeaderFields } from "../response-fields.js";
 import type { GenerationAdapter, GenerationAdapterInput, ResolvedGenerationRequest } from "../types.js";
 
 const REQUEST_TIMEOUT_MS = 210_000;
@@ -36,15 +37,52 @@ function buildPayload(input: ResolvedGenerationRequest) {
   return { model, type: "clone", audio: { url: url.href } };
 }
 
-function unconfirmedClone(reason: string): GenerationError {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function parseBody(text: string): Record<string, unknown> | undefined {
+  try {
+    const body: unknown = JSON.parse(text);
+    return isRecord(body) ? body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function safeToken(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) ? value : undefined;
+}
+
+function cloneFailure(
+  reason: string,
+  response?: Response,
+  body?: Record<string, unknown>,
+  unconfirmed = true,
+): GenerationError {
+  const headers = response && extractGenerationResultHeaderFields(response.headers);
+  const requestId =
+    safeToken(extractGenerationResultFields(body)?.requestId) ??
+    safeToken(headers?.requestId) ??
+    safeToken(headers?.oneApiRequestId);
+  const code = isRecord(body?.error) ? safeToken(body.error.code) : undefined;
+  const id = safeToken(body?.id);
+  const fields = [id && `reported voice ID: ${id}`, code && `code: ${code}`, requestId && `request ID: ${requestId}`]
+    .filter(Boolean)
+    .join(", ");
+  const recovery = unconfirmed || id ? " Creation was not confirmed; check before retrying." : "";
   // Cohub may retry GenerationProviderError; clone creation is not idempotent.
-  return new GenerationError(`Voice clone ${reason}. A voice may have been created; check before trying again.`);
+  return new GenerationError(`Voice clone ${reason}${fields ? ` (${fields})` : ""}.${recovery}`);
 }
 
 async function generateAudioVoiceClone(input: GenerationAdapterInput) {
   const payload = buildPayload(input);
+  let received: Response | undefined;
   const { response, text } = await fetchTextWithTimeout(
-    input.context.fetch,
+    async (url, init) => {
+      received = await input.context.fetch(url, init);
+      return received;
+    },
     joinUrl(input.context.baseUrl, "/v1/audio/voices"),
     {
       method: "POST",
@@ -54,35 +92,20 @@ async function generateAudioVoiceClone(input: GenerationAdapterInput) {
     },
     REQUEST_TIMEOUT_MS,
   ).catch((error: unknown) => {
-    throw unconfirmedClone(error instanceof GenerationTimeoutError ? "timed out" : "could not complete the request");
+    const reason = error instanceof GenerationTimeoutError ? "timed out" : "could not complete the request";
+    throw cloneFailure(reason, received);
   });
 
+  const body = parseBody(text);
   if (!response.ok) {
-    const reason = `failed (HTTP ${response.status})`;
-    if (response.status >= 500 || response.status === 408) throw unconfirmedClone(reason);
-    throw new GenerationError(`Voice clone ${reason}`);
+    const unconfirmed = response.status >= 500 || response.status === 408;
+    throw cloneFailure(`failed (HTTP ${response.status})`, response, body, unconfirmed);
   }
-
-  let voice: unknown;
-  try {
-    voice = JSON.parse(text);
-  } catch {
-    throw unconfirmedClone("returned invalid JSON");
+  const id = safeToken(body?.id);
+  if (body?.object !== "audio.voice" || body.status !== "active" || !id) {
+    throw cloneFailure("did not return a confirmed active voice", response, body);
   }
-  if (
-    !voice ||
-    typeof voice !== "object" ||
-    !("object" in voice && voice.object === "audio.voice") ||
-    !("provider" in voice && voice.provider === "inworld") ||
-    !("status" in voice && voice.status === "active") ||
-    !("id" in voice && typeof voice.id === "string" && voice.id && voice.id === voice.id.trim())
-  ) {
-    throw unconfirmedClone("did not return an active Inworld voice ID");
-  }
-  if ("models" in voice && (!Array.isArray(voice.models) || !voice.models.includes(payload.model))) {
-    throw unconfirmedClone("did not confirm support for the TTS routing model");
-  }
-  return [{ type: "text" as const, text: voice.id }];
+  return [{ type: "text" as const, text: id }];
 }
 
 export const audioVoiceCloneAdapter: GenerationAdapter = Object.assign(generateAudioVoiceClone, {

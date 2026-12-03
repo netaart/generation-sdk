@@ -176,14 +176,16 @@ In Cohub, once the model is enabled, run:
 cohub generate -m inworld-voice-clone --audio ./reference.wav --inline
 ```
 
-An HTTP(S) URL also works for `--audio`; use `--inline` for a local recording that should not be uploaded to an unlisted URL. Set `VOICE_ID` to the returned text, then synthesize separately:
+An HTTP(S) URL also works for `--audio`. For private recordings, including those available only through signed URLs, prefer a local copy with `--inline`. This avoids a public upload, but the recording remains in the Cohub task payload. Set `VOICE_ID` to the returned text, then synthesize separately:
 
 ```bash
 cohub generate "This is a separate synthesis request." -m inworld-tts-2-flash \
   --param "voice=$VOICE_ID"
 ```
 
-Use `inworld-tts-2` only if its synthesis route uses the same Inworld account. Voice creation cannot be safely retried after an unconfirmed response: check whether a voice was created before submitting again.
+Use `inworld-tts-2` only if its synthesis route uses the same Inworld account. Voice creation cannot be safely retried after an unconfirmed response. If the error includes a reported voice ID, use it to check the gateway before submitting again; it is not a confirmed usable voice.
+
+The current new-api voice-create response does not include `usage.cost`. Verify gateway audit records separately from Cohub end-user billing: Cohub's generation charge is skipped as `missing_cost` when the response lacks a positive cost. A gateway audit record does not prove a Cohub charge.
 
 ## Speech to text
 
