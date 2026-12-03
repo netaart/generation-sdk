@@ -166,6 +166,25 @@ const direct = createGenerationClient({
 
 For a real-provider check, set `LUNA_API_KEY` and `LUNA_SERVER_URL` (the Decisions API root, such as `https://openrouter.ai` or `https://new-api.talesofai.com/openrouter`), then run `pnpm test:live:luna`. `LUNA_MODEL` defaults to `openai/gpt-6-luna-decisions`.
 
+## Inworld voice cloning
+
+`inworld-voice-clone` takes one authorized WAV or MP3 recording and returns the active voice ID as a single text block. It does not synthesize speech and needs no prompt. The configured gateway must expose `POST /v1/audio/voices` and allow voice creation on the declaration's `inworld-tts-2-flash` route.
+
+In Cohub, once the model is enabled, run:
+
+```bash
+cohub generate -m inworld-voice-clone --audio ./reference.wav --inline
+```
+
+An HTTP(S) URL also works for `--audio`; use `--inline` for a local recording that should not be uploaded to an unlisted URL. Set `VOICE_ID` to the returned text, then synthesize separately:
+
+```bash
+cohub generate "This is a separate synthesis request." -m inworld-tts-2-flash \
+  --param "voice=$VOICE_ID"
+```
+
+Use `inworld-tts-2` only if its synthesis route uses the same Inworld account. Voice creation cannot be safely retried after an unconfirmed response: check whether a voice was created before submitting again.
+
 ## Speech to text
 
 Doubao ASR 2.0 (`volc.seedasr.auc`) accepts exactly one audio URL and returns a text block. The gateway must support JSON requests to `/v1/audio/transcriptions` and have an enabled Volcengine speech channel.

@@ -1,0 +1,30 @@
+schema: neta.generation.model.v1
+model: inworld-voice-clone
+title: Inworld Voice Clone
+category: audio
+hidden: true
+description: Clone one authorized recording. Returns the active Inworld voice ID as text, without synthesizing speech.
+  Pass the ID as parameters.voice in a separate Inworld TTS request routed to the same upstream account.
+adapter:
+  type: newapi.audioVoiceClone
+  routingModel: inworld-tts-2-flash
+content:
+  input:
+    - type: audio
+      required: true
+      max: 1
+      sources:
+        - url
+        - base64
+      roles:
+        - reference_audio
+      description: One authorized WAV or MP3 recording as an HTTP(S) URL or inline base64.
+examples:
+  - title: Clone a reference recording
+    request:
+      model: inworld-voice-clone
+      content:
+        - type: audio
+          source:
+            type: url
+            url: https://example.com/reference.wav
