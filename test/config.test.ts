@@ -83,8 +83,8 @@ describe("config", () => {
         "seedance-2-5",
         "video-upscale-native",
       ],
-      // Music only: speech models (adapter openai.audioSpeech) carry no category, so a music picker never lists them.
-      audio: ["song2", "suno_music_chirp_fenix"],
+      // Regular TTS declarations omit category; the hidden clone is classified as audio.
+      audio: ["inworld-voice-clone", "song2", "suno_music_chirp_fenix"],
       "3d": ["meshy"],
       decision: ["jev-1.13.0", "jev-latest", "openai/gpt-6-luna-decisions"],
     } as const;
@@ -359,13 +359,13 @@ describe("config", () => {
     expect(readme).not.toMatch(/quality prioritized over latency|latency prioritized over maximum quality/);
   });
 
-  it("does not advertise base64 input sources in model YAML", async () => {
+  it("advertises inline base64 only for voice cloning in shipped model YAML", async () => {
     const models = await readGenerationModelDeclarationsFromDirectory(join(process.cwd(), "models"));
-    for (const model of models) {
-      for (const input of contentInputs(model)) {
-        expect(input.sources ?? [], `${model.model}: ${input.type}`).not.toContain("base64");
-      }
-    }
+    expect(
+      models
+        .filter((model) => contentInputs(model).some((input) => input.sources?.includes("base64")))
+        .map((model) => model.model),
+    ).toEqual(["inworld-voice-clone"]);
   });
 
   it("keeps base64 compatibility in the runtime model declarations", () => {
@@ -380,6 +380,7 @@ describe("config", () => {
       "gemini-3.1-flash-image-preview",
       "gemini-3.1-flash-lite-image",
       "gpt-image-2",
+      "inworld-voice-clone",
       "kling-image-to-video",
       "kling-multi-image-to-video",
       "kling-omni-video",
@@ -667,15 +668,19 @@ describe("config", () => {
   it("parses published model declaration files", async () => {
     const declarations = await readGenerationModelDeclarationsFromDirectory(join(process.cwd(), "models"));
     const client = createGenerationClient({ apiKey: "test" });
-    const runtimeDeclarations = client.listModels().map((declaration) => ({
-      ...declaration,
-      content: {
-        input: declaration.content.input.map((input) => ({
-          ...input,
-          ...(input.sources ? { sources: input.sources.filter((source) => source !== "base64") } : {}),
-        })),
-      },
-    }));
+    const runtimeDeclarations = client.listModels().map((declaration) =>
+      declaration.model === "inworld-voice-clone"
+        ? declaration
+        : {
+            ...declaration,
+            content: {
+              input: declaration.content.input.map((input) => ({
+                ...input,
+                ...(input.sources ? { sources: input.sources.filter((source) => source !== "base64") } : {}),
+              })),
+            },
+          },
+    );
 
     expect(declarations).toEqual(runtimeDeclarations);
 

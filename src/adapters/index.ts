@@ -4,6 +4,7 @@ import { arkVideoGenerationsAdapter } from "./ark-video-generations.js";
 import { audioGenerationsAdapter } from "./audio-generations.js";
 import { audioSpeechAdapter } from "./audio-speech.js";
 import { audioTranscriptionAdapter } from "./audio-transcription.js";
+import { audioVoiceCloneAdapter } from "./audio-voice-clone.js";
 import { geminiGenerateContentAdapter } from "./gemini-generate-content.js";
 import { klingVideoGenerationsAdapter } from "./kling-video-generations.js";
 import { meshyTasksAdapter } from "./meshy-tasks.js";
@@ -17,6 +18,7 @@ export const builtinGenerationAdapters: Record<string, GenerationAdapter> = {
   "ark.videoGenerations": arkVideoGenerationsAdapter,
   "newapi.audioGenerations": audioGenerationsAdapter,
   "newapi.audioTranscription": audioTranscriptionAdapter,
+  "newapi.audioVoiceClone": audioVoiceCloneAdapter,
   "openai.audioSpeech": audioSpeechAdapter,
   "gemini.generateContent": geminiGenerateContentAdapter,
   "kling.videoGenerations": klingVideoGenerationsAdapter,
