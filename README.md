@@ -1073,3 +1073,16 @@ try {
   }
 }
 ```
+
+## Publishing to npm
+
+Merge a PR that bumps `package.json` on `main`. GitHub Actions runs the same lint, typecheck, unit tests and build as
+`pnpm run prepublishOnly`, installs the packed SDK in a clean project, and publishes that tarball. Stable versions use
+`latest` and prereleases use `next`.
+
+For the first release, a package maintainer must add a GitHub Actions trusted publisher in the npm settings for
+`@neta-art/generation`. Set the organization to `netaart`, the repository to `generation-sdk`, and the workflow
+filename to `release.yml`. Leave the environment name empty and enable **Allow npm publish**.
+
+To publish a version already on `main` or retry a release, select **Actions → Publish to npm → Run workflow** on
+`main`. If npm already has the version, the workflow skips publication and preserves its dist-tags.
