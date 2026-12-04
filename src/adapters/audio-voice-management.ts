@@ -34,7 +34,8 @@ function validId(value: unknown): value is string {
     Buffer.byteLength(value) <= 255 &&
     value !== "." &&
     value !== ".." &&
-    !/[\p{Cc}\p{Cs}]/u.test(value)
+    // new-api matches the decoded path, so even an encoded slash would split the segment.
+    !/[/\p{Cc}\p{Cs}]/u.test(value)
   );
 }
 
@@ -113,7 +114,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
     case "delete": {
       // `capacity` is a static GET route, not an addressable voice on that route.
       if (!validId(text) || (operation === "get" && text === "capacity")) {
-        throw new GenerationValidationError("Provide the exact voice ID as text");
+        throw new GenerationValidationError("Provide the exact voice ID as a single path segment (no slash)");
       }
       const path = `${VOICES_PATH}/${encodeURIComponent(text)}`;
       if (operation === "publish") {
@@ -146,22 +147,11 @@ function parseBody(text: string): Record<string, unknown> | undefined {
   }
 }
 
-function voiceMetadata(value: unknown) {
+function voiceResult(value: unknown) {
   const voice = record(value);
-  if (!voice) return undefined;
-  const { id, object, provider, models, type, status, language, tags } = voice;
-  if (
-    object !== "audio.voice" ||
-    !validId(id) ||
-    (status !== "draft" && status !== "active" && status !== "pending") ||
-    typeof provider !== "string" ||
-    [type, language].some((field) => field !== undefined && typeof field !== "string") ||
-    [models, tags].some(
-      (field) => field !== undefined && (!Array.isArray(field) || field.some((value) => typeof value !== "string")),
-    )
-  )
-    return undefined;
-  return { id, object, provider, models, type, status, language, tags };
+  if (voice?.object !== "audio.voice" || !validId(voice.id)) return undefined;
+  const { preview_audio, ...metadata } = voice;
+  return { id: voice.id, status: voice.status, metadata, preview: record(preview_audio) };
 }
 
 function textBlock(value: unknown): GenerationContentBlock {
@@ -179,15 +169,15 @@ function parseOutput(call: VoiceCall, body: Record<string, unknown>): Generation
       const ids = new Set<string>();
       const data = [];
       for (const item of body.data) {
-        const voice = voiceMetadata(item);
+        const voice = voiceResult(item);
         if (!voice) return undefined;
+        const { id, status, metadata, preview } = voice;
         if (operation === "design") {
-          const preview = record(record(item)?.preview_audio);
           const audio = preview?.data;
           const mediaType = preview?.content_type;
           if (
-            voice.status !== "draft" ||
-            ids.has(voice.id) ||
+            status !== "draft" ||
+            ids.has(id) ||
             typeof mediaType !== "string" ||
             !/^audio\/[\w.+-]+$/i.test(mediaType) ||
             typeof audio !== "string" ||
@@ -195,15 +185,15 @@ function parseOutput(call: VoiceCall, body: Record<string, unknown>): Generation
             !/^[A-Za-z0-9+/]+={0,2}$/.test(audio)
           )
             return undefined;
-          ids.add(voice.id);
+          ids.add(id);
           previews.push({
             type: "audio",
             source: { type: "base64", mediaType, data: audio },
-            meta: { role: "preview", voice_id: voice.id },
+            meta: { role: "preview", voice_id: id },
           });
-          data.push({ ...voice, preview_output_index: previews.length });
+          data.push({ ...metadata, preview_output_index: previews.length });
         } else {
-          data.push(voice);
+          data.push(metadata);
         }
       }
       if (operation === "design" && previews.length === 0) return undefined;
@@ -211,33 +201,20 @@ function parseOutput(call: VoiceCall, body: Record<string, unknown>): Generation
     }
     case "publish":
     case "get": {
-      const voice = voiceMetadata(body);
+      const voice = voiceResult(body);
       if (!voice || voice.id !== call.id || (call.operation === "publish" && voice.status !== "active"))
         return undefined;
-      return [textBlock(voice)];
+      return [textBlock(voice.metadata)];
     }
     case "capacity": {
       const { object, provider, used, max } = body;
       const count = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
-      if (
-        object !== "audio.voice.capacity" ||
-        typeof provider !== "string" ||
-        !count(used) ||
-        (max !== null && !count(max))
-      ) {
-        return undefined;
-      }
+      if (object !== "audio.voice.capacity" || !count(used) || (max !== null && !count(max))) return undefined;
       return [textBlock({ object, provider, used, max })];
     }
     case "delete": {
       const { id, object, deleted, upstream_retained } = body;
-      if (
-        object !== "audio.voice.deleted" ||
-        id !== call.id ||
-        deleted !== true ||
-        (upstream_retained !== undefined && typeof upstream_retained !== "boolean")
-      )
-        return undefined;
+      if (object !== "audio.voice.deleted" || id !== call.id || deleted !== true) return undefined;
       return [textBlock({ id, object, deleted, upstream_retained })];
     }
   }
@@ -257,6 +234,7 @@ class VoiceManagementError extends GenerationError {
     readonly requestId: string | undefined,
     readonly oneApiRequestId: string | undefined,
     readonly upstreamRequestId: string | undefined,
+    readonly upstreamStatus: number | undefined,
   ) {
     super(message);
   }
@@ -265,22 +243,35 @@ class VoiceManagementError extends GenerationError {
 function failure(call: VoiceCall, reason: string, response?: Response, body?: Record<string, unknown>) {
   const headers = response && extractGenerationResultHeaderFields(response.headers);
   const error = record(body?.error);
+  const router = record(body?.new_api);
   const embeddedId =
     typeof error?.message === "string" ? /\(request id: ([\w.:-]+)\)$/.exec(error.message)?.[1] : undefined;
   const oneApiRequestId = safeToken(headers?.oneApiRequestId) ?? safeToken(embeddedId);
-  const requestId = safeToken(body?.request_id) ?? safeToken(headers?.requestId) ?? oneApiRequestId;
-  const upstreamRequestId = safeToken(response?.headers.get("x-upstream-request-id"));
+  const requestId =
+    safeToken(body?.request_id) ?? safeToken(headers?.requestId) ?? safeToken(router?.request_id) ?? oneApiRequestId;
+  const upstreamRequestId =
+    safeToken(response?.headers.get("x-upstream-request-id")) ?? safeToken(router?.upstream_request_id);
   const status = response?.status;
+  const upstream = router?.upstream_status;
+  const upstreamStatus =
+    typeof upstream === "number" && Number.isInteger(upstream) && upstream >= 100 && upstream <= 599
+      ? upstream
+      : undefined;
   const code = safeToken(error?.code);
   const ids = [...new Set([requestId, oneApiRequestId, upstreamRequestId].filter(Boolean))];
   const details = [
     status && `HTTP ${status}`,
+    upstreamStatus !== undefined && upstreamStatus !== status && `upstream HTTP ${upstreamStatus}`,
     code && `code: ${code}`,
     ids.length && `request ID(s): ${ids.join(", ")}`,
   ]
     .filter(Boolean)
     .join("; ");
-  const uncertain = call.method !== "GET" && (status === undefined || status >= 500 || status === 408 || response?.ok);
+  const uncertain =
+    call.method !== "GET" &&
+    (status === undefined ||
+      response?.ok ||
+      [status, upstreamStatus].some((s) => s !== undefined && (s >= 500 || s === 408)));
   return new VoiceManagementError(
     `Voice ${call.operation} ${reason}${details ? ` (${details})` : ""}.${uncertain ? " Outcome not confirmed; check before retrying." : ""}`,
     status,
@@ -288,6 +279,7 @@ function failure(call: VoiceCall, reason: string, response?: Response, body?: Re
     requestId,
     oneApiRequestId,
     upstreamRequestId,
+    upstreamStatus,
   );
 }
 
@@ -320,7 +312,7 @@ async function generateVoiceManagement(input: GenerationAdapterInput): Promise<G
   const body = parseBody(text);
   if (!response.ok || body?.error) throw failure(call, "failed", response, body);
   const output = body && parseOutput(call, body);
-  if (!output) throw failure(call, "returned an invalid result", response);
+  if (!output) throw failure(call, "returned an invalid result", response, body);
   return output;
 }
 

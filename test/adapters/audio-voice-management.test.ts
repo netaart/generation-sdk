@@ -32,15 +32,29 @@ const draftRequest = request("A clear, warm narrator.", {
 const deleteRequest = request(voiceId, undefined, "inworld-voice-delete");
 const voice = { object: "audio.voice", id: voiceId, provider: "inworld", status: "active", tags: ["sdk-dev"] };
 
+function previewWav(frequency: number): string {
+  // 800 unsigned 8-bit mono PCM samples at 8 kHz (0.1 s).
+  const header = Buffer.from(
+    "524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000",
+    "hex",
+  );
+  const samples = Buffer.alloc(800);
+  for (let i = 0; i < samples.length; i++) {
+    samples[i] = Math.round(128 + 32 * Math.sin((2 * Math.PI * frequency * i) / 8000));
+  }
+  return Buffer.concat([header, samples]).toString("base64");
+}
+
 it("returns previews in their original bytes and MIME, explicitly mapped to unique draft IDs", async () => {
   const ids = ["Workspace__DraftB", "Workspace__DraftA"];
-  const audio = ["UklGRkI=", "UklGRkE="];
+  const audio = [previewWav(330), previewWav(550)];
   const data = ids.map((id, index) => ({
     object: "audio.voice",
     id,
     provider: "inworld",
     type: "design",
     status: "draft",
+    display_name: `Candidate ${index + 1}`, // An upstream metadata extension should survive.
     preview_audio: { data: audio[index], content_type: "audio/wav" },
   }));
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
@@ -76,10 +90,10 @@ it("returns previews in their original bytes and MIME, explicitly mapped to uniq
     data.map(({ preview_audio, ...fields }, index) => ({ ...fields, preview_output_index: index + 1 })),
   );
   expect(previews).toEqual(
-    drafts.map((draft: { id: string; preview_output_index: number }) => ({
+    ids.map((id, index) => ({
       type: "audio",
-      source: { type: "base64", mediaType: "audio/wav", data: audio[draft.preview_output_index - 1] },
-      meta: { role: "preview", voice_id: draft.id },
+      source: { type: "base64", mediaType: "audio/wav", data: audio[index] },
+      meta: { role: "preview", voice_id: id },
     })),
   );
   for (const base64 of audio) expect(JSON.stringify(logger.mock.calls)).not.toContain(base64);
@@ -136,6 +150,7 @@ it("rejects empty content, invalid tags, operation-specific parameters, and rout
     request("list", { operation: "list", tag: 'ambiguous"tag' }),
     request(voiceId, { operation: "publish", limit: 1 }),
     request("..", undefined, "inworld-voice-delete"),
+    request("Workspace/DraftId", undefined, "inworld-voice-delete"),
     request("capacity", { operation: "get" }),
     request("list", { operation: "delete" }, "inworld-voice-delete"),
   ]) {
@@ -165,25 +180,67 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
-it("preserves a failed mutation's status, code and request IDs without becoming retryable or logging its body", async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
-    Response.json(
-      { error: { code: "upstream_error", message: "private payload (request id: newapi-17)" } },
-      { status: 502, headers: { "x-request-id": "gateway-17", "x-upstream-request-id": "upstream-17" } },
-    ),
-  );
+it.each([
+  {
+    name: "Router provider failure",
+    status: 502,
+    headers: new Headers({ "x-request-id": "router-17" }),
+    body: {
+      error: {
+        code: "upstream_error",
+        type: "upstream_error",
+        message: "private provider detail (request id: newapi-17)",
+      },
+      new_api: {
+        request_id: "router-17",
+        upstream_request_id: "newapi-17",
+        // Exercise differing status codes so the diagnostic cannot replace the outer status.
+        upstream_status: 500,
+        upstream_content_type: "application/json",
+        upstream_response_body: '{"error":{"message":"private upstream body"}}',
+      },
+    },
+    expected: {
+      status: 502,
+      code: "upstream_error",
+      requestId: "router-17",
+      upstreamRequestId: "newapi-17",
+      upstreamStatus: 500,
+    },
+    diagnostics: "HTTP 502; upstream HTTP 500; code: upstream_error; request ID(s): router-17, newapi-17",
+    uncertain: true,
+  },
+  {
+    name: "new-api voice_not_found",
+    status: 404,
+    headers: new Headers({ "x-oneapi-request-id": "newapi-404" }),
+    body: {
+      error: {
+        code: "voice_not_found",
+        type: "invalid_request_error",
+        message: "private provider detail (request id: newapi-404)",
+      },
+    },
+    expected: { status: 404, code: "voice_not_found", requestId: "newapi-404", upstreamStatus: undefined },
+    diagnostics: "HTTP 404; code: voice_not_found; request ID(s): newapi-404",
+    uncertain: false,
+  },
+])("fails DELETE once on $name with bounded diagnostics", async ({
+  status,
+  headers,
+  body,
+  expected,
+  diagnostics,
+  uncertain,
+}) => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(body, { status, headers }));
   const client = createGenerationClient({ apiKey: "test", fetch });
   const error = await client.generateResult(deleteRequest).catch((reason: unknown) => reason);
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(error).toBeInstanceOf(GenerationError);
   expect(error).not.toBeInstanceOf(GenerationProviderError);
-  expect(error).toMatchObject({
-    status: 502,
-    code: "upstream_error",
-    requestId: "gateway-17",
-    oneApiRequestId: "newapi-17",
-    upstreamRequestId: "upstream-17",
-  });
-  expect(String(error)).toContain("HTTP 502; code: upstream_error; request ID(s): gateway-17, newapi-17, upstream-17");
-  expect(String(error)).not.toContain("private payload");
+  expect(error).toMatchObject(expected);
+  expect(String(error)).toContain(diagnostics);
+  expect(String(error)).not.toContain("private ");
+  expect(String(error).includes("Outcome not confirmed")).toBe(uncertain);
 });
