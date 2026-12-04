@@ -1,0 +1,23 @@
+schema: neta.generation.model.v1
+model: inworld-voice-delete
+title: Inworld Voice Delete
+category: audio
+hidden: true
+description: Delete one custom Inworld voice by exact ID. Returns a JSON deletion acknowledgement, not speech.
+adapter:
+  type: newapi.audioVoiceManagement
+  routingModel: inworld-tts-2-flash
+  operation: delete
+content:
+  input:
+    - type: text
+      required: true
+      max: 1
+      description: Exact voice ID to delete.
+examples:
+  - title: Delete a voice by ID
+    request:
+      model: inworld-voice-delete
+      content:
+        - type: text
+          text: Workspace__OwnedVoiceId
