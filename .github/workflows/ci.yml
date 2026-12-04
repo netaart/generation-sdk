@@ -1,0 +1,50 @@
+name: SDK CI
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_call:
+    inputs:
+      upload-package:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: corepack enable pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Lint, typecheck, test and build
+        run: pnpm run prepublishOnly
+
+      - name: Install and smoke-test the npm tarball
+        run: |
+          mkdir "$RUNNER_TEMP/package" "$RUNNER_TEMP/consumer"
+          npm pack --pack-destination "$RUNNER_TEMP/package"
+          cd "$RUNNER_TEMP/consumer"
+          npm init --yes > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/package/"*.tgz
+          node --input-type=module -e "
+            import { createGenerationClient } from '@neta-art/generation';
+            import { listBuiltinGenerationModels } from '@neta-art/generation/models';
+            if (!createGenerationClient().listModels().length || !listBuiltinGenerationModels().length) process.exit(1);
+          "
+          ./node_modules/.bin/neta-generation models list > /dev/null
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.upload-package
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/*.tgz
+          if-no-files-found: error
+          overwrite: true
