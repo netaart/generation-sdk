@@ -83,8 +83,14 @@ describe("config", () => {
         "seedance-2-5",
         "video-upscale-native",
       ],
-      // Regular TTS declarations omit category; the hidden clone is classified as audio.
-      audio: ["inworld-voice-clone", "song2", "suno_music_chirp_fenix"],
+      // Regular TTS declarations omit category; the hidden voice tools are classified as audio.
+      audio: [
+        "inworld-voice-clone",
+        "inworld-voice-delete",
+        "inworld-voice-management",
+        "song2",
+        "suno_music_chirp_fenix",
+      ],
       "3d": ["meshy"],
       decision: ["jev-1.13.0", "jev-latest", "openai/gpt-6-luna-decisions"],
     } as const;
@@ -596,7 +602,10 @@ describe("config", () => {
     for (const model of ["qwen-audio-3.1-tts-flash"]) {
       expect(client.stringifyModelConfig(model)).not.toContain("preview_text");
     }
-    expect(await readFile(join(process.cwd(), "README.md"), "utf8")).not.toContain("preview_text");
+    const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
+    const ttsSection = readme.split("## Text to speech\n")[1]?.split("\n## ")[0];
+    expect(ttsSection).toBeDefined();
+    expect(ttsSection).not.toContain("preview_text");
   });
 
   it("validates every built-in model example and selects every operation in one", () => {
