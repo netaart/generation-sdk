@@ -1139,13 +1139,8 @@ try {
 
 ## Publishing to npm
 
-Merge a PR that bumps `package.json` on `main`. GitHub Actions runs the same lint, typecheck, unit tests and build as
-`pnpm run prepublishOnly`, installs the packed SDK in a clean project, and publishes that tarball. Stable versions use
-`latest` and prereleases use `next`.
+Merge the intended `package.json` version into `main`. An authorized maintainer can then select **Actions → Publish to npm → Run workflow** on `main` once, with the default `publish` mode. Pull requests and pushes run SDK checks only. Select `preflight` for a manual check without publishing.
 
-For the first release, a package maintainer must add a GitHub Actions trusted publisher in the npm settings for
-`@neta-art/generation`. Set the organization to `netaart`, the repository to `generation-sdk`, and the workflow
-filename to `release.yml`. Leave the environment name empty and enable **Allow npm publish**.
+The workflow runs lint, typecheck, unit tests and build, then installs the packed SDK in a clean project to verify its API, model catalog and CLI. The publish job verifies the tarball's SHA-512 integrity, publishes that exact archive, and checks npm for the expected integrity and dist-tag (`latest` for stable versions, `next` for prereleases). Retrying an identical published version preserves its dist-tags. An existing version with different contents fails and needs a new version.
 
-To publish a version already on `main` or retry a release, select **Actions → Publish to npm → Run workflow** on
-`main`. If npm already has the version, the workflow skips publication and preserves its dist-tags.
+A package maintainer must authorize the GitHub Actions trusted publisher in the npm settings for `@neta-art/generation` before the first CI release. Use organization `netaart`, repository `generation-sdk`, workflow filename `release.yml`, an empty environment name, and **Allow npm publish**. GitHub exchanges its short-lived OIDC identity with npm; releases need no stored npm token or Cohub Space access.

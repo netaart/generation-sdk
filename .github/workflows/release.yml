@@ -1,52 +1,32 @@
 name: Publish to npm
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Publish the checked package, or only run the checks
+        type: choice
+        options: [publish, preflight]
+        default: publish
+        required: true
 
 permissions:
   contents: read
 
 jobs:
-  version:
-    if: github.repository == 'netaart/generation-sdk' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.select.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Select the release version
-        id: select
-        env:
-          BEFORE: ${{ github.event.before }}
-        run: |
-          version=$(jq -er .version package.json)
-          if [[ -n "$BEFORE" ]]; then
-            previous=$(git show "$BEFORE:package.json" | jq -er .version)
-            if [[ "$version" == "$previous" ]]; then
-              echo "Package version remains $version"
-              exit 0
-            fi
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
   check:
-    needs: version
+    if: github.repository == 'netaart/generation-sdk' && github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
     with:
-      upload-package: ${{ needs.version.outputs.version != '' }}
+      upload-package: ${{ inputs.mode == 'publish' }}
 
   publish:
-    needs: [version, check]
-    if: needs.version.outputs.version != ''
+    needs: check
+    if: inputs.mode == 'publish'
     runs-on: ubuntu-latest
     concurrency:
       group: publish-npm
-      queue: max
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -58,17 +38,37 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Publish the tested tarball
         env:
-          VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
+          INTEGRITY: ${{ needs.check.outputs.integrity }}
+          NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
         run: |
-          status=$(curl --silent --show-error --retry 3 --output /dev/null --write-out '%{http_code}' \
-            "https://registry.npmjs.org/@neta-art%2fgeneration/$VERSION")
+          set -euo pipefail
+          archives=(./package/*.tgz)
+          [[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
+          actual="sha512-$(openssl dgst -sha512 -binary "${archives[0]}" | openssl base64 -A)"
+          [[ "$actual" == "$INTEGRITY" ]]
+          spec="@neta-art/generation@$VERSION"
+          metadata="$RUNNER_TEMP/published.json"
+          url="https://registry.npmjs.org/@neta-art%2fgeneration/$VERSION"
+          status=$(curl -sS --retry 3 --output "$metadata" --write-out '%{http_code}' "$url")
           case "$status" in
-            200) echo "@neta-art/generation@$VERSION is already published"; exit 0 ;;
+            200)
+              if ! jq -e --arg hash "$INTEGRITY" '.dist.integrity == $hash' "$metadata"; then
+                echo "::error::$spec already exists with different contents. Merge a version bump."
+                exit 1
+              fi
+              echo "$spec is already published with the verified integrity; dist-tags unchanged."
+              exit 0 ;;
             404) ;;
             *) echo "npm registry returned HTTP $status" >&2; exit 1 ;;
           esac
+          tag=latest
           args=()
-          if [[ "$VERSION" == *-* ]]; then args+=(--tag next); fi
-          npm publish ./package/*.tgz "${args[@]}"
+          if [[ "$VERSION" == *-* ]]; then tag=next; args+=(--tag next); fi
+          npm publish "${archives[0]}" --ignore-scripts --access public --provenance "${args[@]}"
+          curl -fsS --retry 5 --retry-all-errors "$url" | jq -e --arg hash "$INTEGRITY" '.dist.integrity == $hash'
+          [[ $(npm view "@neta-art/generation@$tag" version --prefer-online) == "$VERSION" ]]
+          echo "Published $spec ($tag) from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

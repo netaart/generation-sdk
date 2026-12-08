@@ -1,9 +1,16 @@
 name: SDK CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_call:
+    outputs:
+      version:
+        value: ${{ jobs.check.outputs.version }}
+      integrity:
+        value: ${{ jobs.check.outputs.integrity }}
     inputs:
       upload-package:
         type: boolean
@@ -15,6 +22,9 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      integrity: ${{ steps.pack.outputs.integrity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,10 +37,17 @@ jobs:
       - name: Lint, typecheck, test and build
         run: pnpm run prepublishOnly
 
+      - name: Pack the checked SDK
+        id: pack
+        run: |
+          mkdir "$RUNNER_TEMP/package"
+          npm pack --json --pack-destination "$RUNNER_TEMP/package" > "$RUNNER_TEMP/pack.json"
+          jq -er 'select(length == 1) | .[0] | select(.name == "@neta-art/generation") |
+            "version=\(.version)\nintegrity=\(.integrity)"' "$RUNNER_TEMP/pack.json" >> "$GITHUB_OUTPUT"
+
       - name: Install and smoke-test the npm tarball
         run: |
-          mkdir "$RUNNER_TEMP/package" "$RUNNER_TEMP/consumer"
-          npm pack --pack-destination "$RUNNER_TEMP/package"
+          mkdir "$RUNNER_TEMP/consumer"
           cd "$RUNNER_TEMP/consumer"
           npm init --yes > /dev/null
           npm install --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP/package/"*.tgz
