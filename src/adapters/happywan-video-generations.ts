@@ -12,13 +12,6 @@ import { compactObject, getBlockMeta } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 const REQUEST_TIMEOUT_MS = 3_660_000;
-const DEFAULT_POLL_INTERVAL_SEC = 5;
-const DEFAULT_MAX_WAIT_SEC = 1800;
-const MAX_PROMPT_CHARS = 25_000;
-const RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] as const;
-const RESOLUTIONS = ["480P", "720P", "1080P"] as const;
-const REFERENCE_TASK_TYPES = ["auto", "reference", "edit", "extend"] as const;
-const OUTPUT_FORMATS = ["mp4", "mov"] as const;
 
 type MediaKind = "image" | "video" | "audio";
 type InputMedia = { kind: MediaKind; source: GenerationSource; role: string | undefined };
@@ -39,14 +32,6 @@ type HappywanTaskResult = {
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function asInteger(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isInteger(value) ? value : fallback;
-}
-
-function asBoolean(value: unknown, fallback: boolean): boolean {
-  return typeof value === "boolean" ? value : fallback;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -70,9 +55,7 @@ function getInputMedia(input: ResolvedGenerationRequest): InputMedia[] {
 function validateMedia(media: InputMedia[]): { hasFrames: boolean; hasReferences: boolean } {
   let firstFrames = 0;
   let lastFrames = 0;
-  let referenceImages = 0;
-  let referenceVideos = 0;
-  let referenceAudio = 0;
+  let hasReferences = false;
 
   for (const item of media) {
     if (!item.role) {
@@ -81,7 +64,7 @@ function validateMedia(media: InputMedia[]): { hasFrames: boolean; hasReferences
     if (item.kind === "image") {
       if (item.role === "first_frame") firstFrames += 1;
       else if (item.role === "last_frame") lastFrames += 1;
-      else if (item.role === "reference_image") referenceImages += 1;
+      else if (item.role === "reference_image") hasReferences = true;
       else {
         throw new GenerationValidationError(
           `HappyWan image role must be first_frame, last_frame, or reference_image; received ${item.role}`,
@@ -91,30 +74,20 @@ function validateMedia(media: InputMedia[]): { hasFrames: boolean; hasReferences
       if (item.role !== "reference_video") {
         throw new GenerationValidationError("HappyWan video role must be reference_video");
       }
-      referenceVideos += 1;
+      hasReferences = true;
     } else {
       if (item.role !== "reference_audio") {
         throw new GenerationValidationError("HappyWan audio role must be reference_audio");
       }
-      referenceAudio += 1;
+      hasReferences = true;
     }
   }
 
   if (firstFrames > 1 || lastFrames > 1) {
     throw new GenerationValidationError("HappyWan supports at most one first_frame and one last_frame image");
   }
-  if (referenceImages > 50) {
-    throw new GenerationValidationError("HappyWan supports at most 50 reference_image inputs");
-  }
-  if (referenceVideos > 10) {
-    throw new GenerationValidationError("HappyWan supports at most 10 reference_video inputs");
-  }
-  if (referenceAudio > 10) {
-    throw new GenerationValidationError("HappyWan supports at most 10 reference_audio inputs");
-  }
 
   const hasFrames = firstFrames + lastFrames > 0;
-  const hasReferences = referenceImages + referenceVideos + referenceAudio > 0;
   if (hasFrames && hasReferences) {
     throw new GenerationValidationError("HappyWan first_frame/last_frame images cannot be mixed with reference media");
   }
@@ -132,10 +105,7 @@ async function resolveMedia(resolveSource: GenerationSourceResolver, media: Inpu
 }
 
 function resolveTaskType(input: ResolvedGenerationRequest, hasFrames: boolean, hasReferences: boolean): string {
-  const taskType = asString(input.parameters.task_type) ?? "auto";
-  if (!(REFERENCE_TASK_TYPES as readonly string[]).includes(taskType)) {
-    throw new GenerationValidationError(`HappyWan task_type must be one of: ${REFERENCE_TASK_TYPES.join(", ")}`);
-  }
+  const taskType = input.parameters.task_type as string;
   if ((!hasReferences || hasFrames) && taskType !== "auto") {
     throw new GenerationValidationError("HappyWan text and first/last-frame modes require task_type=auto");
   }
@@ -149,10 +119,7 @@ function resolveTaskType(input: ResolvedGenerationRequest, hasFrames: boolean, h
 }
 
 function resolveRatio(input: ResolvedGenerationRequest, taskType: string): string {
-  const requested = asString(input.parameters.ratio) ?? "adaptive";
-  if (!(RATIOS as readonly string[]).includes(requested)) {
-    throw new GenerationValidationError(`HappyWan ratio must be one of: ${RATIOS.join(", ")}`);
-  }
+  const requested = input.parameters.ratio as string;
   const explicitRatio = input.request.parameters?.ratio;
   if ((taskType === "edit" || taskType === "extend") && explicitRatio !== undefined && requested !== "adaptive") {
     throw new GenerationValidationError(`HappyWan ${taskType} mode requires ratio=adaptive`);
@@ -161,8 +128,8 @@ function resolveRatio(input: ResolvedGenerationRequest, taskType: string): strin
 }
 
 function resolveDuration(input: ResolvedGenerationRequest, taskType: string): number {
-  const duration = asInteger(input.parameters.duration, 5);
-  if (duration !== -1 && (duration < 2 || duration > 45)) {
+  const duration = input.parameters.duration as number;
+  if (duration === 0 || duration === 1) {
     throw new GenerationValidationError("HappyWan duration must be -1 (automatic) or an integer from 2 to 45");
   }
   const explicitlySet = input.request.parameters?.duration !== undefined;
@@ -189,22 +156,13 @@ export async function buildHappywanVideoPayload(
   if (!prompt && inputMedia.length === 0) {
     throw new GenerationValidationError("HappyWan requires a prompt or at least one media input");
   }
-  if (prompt.length > MAX_PROMPT_CHARS) {
-    throw new GenerationValidationError(`HappyWan prompt must be at most ${MAX_PROMPT_CHARS} characters`);
-  }
 
   const { hasFrames, hasReferences } = validateMedia(inputMedia);
   const taskType = resolveTaskType(input, hasFrames, hasReferences);
   const ratio = resolveRatio(input, taskType);
   const duration = resolveDuration(input, taskType);
-  const resolution = asString(input.parameters.resolution) ?? "720P";
-  if (!(RESOLUTIONS as readonly string[]).includes(resolution)) {
-    throw new GenerationValidationError(`HappyWan resolution must be one of: ${RESOLUTIONS.join(", ")}`);
-  }
-  const outputFormat = asString(input.parameters.output_format) ?? "mp4";
-  if (!(OUTPUT_FORMATS as readonly string[]).includes(outputFormat)) {
-    throw new GenerationValidationError(`HappyWan output_format must be one of: ${OUTPUT_FORMATS.join(", ")}`);
-  }
+  const resolution = input.parameters.resolution as string;
+  const outputFormat = input.parameters.output_format as string;
   const media = await resolveMedia(resolveSource, inputMedia);
   const payload: Record<string, unknown> = {
     model: input.declaration.model,
@@ -213,9 +171,9 @@ export async function buildHappywanVideoPayload(
     resolution,
     ratio,
     duration,
-    audio: asBoolean(input.parameters.audio, true),
+    audio: input.parameters.audio,
     watermark: false,
-    return_last_frame: asBoolean(input.parameters.return_last_frame, false),
+    return_last_frame: input.parameters.return_last_frame,
     metadata: { reference_task_type: taskType, output_format: outputFormat },
   };
   return payload;
@@ -304,8 +262,8 @@ export async function happywanVideoGenerationsAdapter(
   input: GenerationAdapterInput,
 ): Promise<GenerationContentBlock[]> {
   const payload = await buildHappywanVideoPayload(input, input.context.resolveSource);
-  const pollIntervalSec = Math.max(1, asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC));
-  const maxWaitSec = Math.min(3600, Math.max(1, asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC)));
+  const pollIntervalSec = input.parameters.poll_interval as number;
+  const maxWaitSec = input.parameters.max_wait as number;
   const task = await requestJson(input, "/v1/video/generations", {
     method: "POST",
     body: JSON.stringify(payload),

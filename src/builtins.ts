@@ -312,7 +312,7 @@ const happywanVideoContentInput = [
     type: "image",
     required: false,
     max: 50,
-    sources: ["url", "base64"],
+    sources: ["url"],
     roles: ["first_frame", "last_frame", "reference_image"],
     roleRequired: true,
     description:
@@ -331,7 +331,7 @@ const happywanVideoContentInput = [
     type: "audio",
     required: false,
     max: 10,
-    sources: ["url", "base64"],
+    sources: ["url"],
     roles: ["reference_audio"],
     roleRequired: true,
     description: "Reference audio input with required meta.role reference_audio; up to 10 inputs.",

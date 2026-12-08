@@ -366,13 +366,13 @@ describe("config", () => {
     expect(readme).not.toMatch(/quality prioritized over latency|latency prioritized over maximum quality/);
   });
 
-  it("advertises inline base64 for HappyWan media and voice cloning in shipped model YAML", async () => {
+  it("advertises inline base64 only for voice cloning in shipped model YAML", async () => {
     const models = await readGenerationModelDeclarationsFromDirectory(join(process.cwd(), "models"));
     expect(
       models
         .filter((model) => contentInputs(model).some((input) => input.sources?.includes("base64")))
         .map((model) => model.model),
-    ).toEqual(["happywan", "inworld-voice-clone"]);
+    ).toEqual(["inworld-voice-clone"]);
   });
 
   it("keeps base64 compatibility in the runtime model declarations", () => {
@@ -387,7 +387,6 @@ describe("config", () => {
       "gemini-3.1-flash-image-preview",
       "gemini-3.1-flash-lite-image",
       "gpt-image-2",
-      "happywan",
       "inworld-voice-clone",
       "kling-image-to-video",
       "kling-multi-image-to-video",
@@ -680,7 +679,7 @@ describe("config", () => {
     const declarations = await readGenerationModelDeclarationsFromDirectory(join(process.cwd(), "models"));
     const client = createGenerationClient({ apiKey: "test" });
     const runtimeDeclarations = client.listModels().map((declaration) =>
-      declaration.model === "inworld-voice-clone" || declaration.model === "happywan"
+      declaration.model === "inworld-voice-clone"
         ? declaration
         : {
             ...declaration,
