@@ -1140,7 +1140,14 @@ try {
 
 ## Publishing to npm
 
-Merge the intended `package.json` version into `main`. An authorized maintainer can then select **Actions → Publish to npm → Run workflow** on `main` once, with the default `publish` mode. Pull requests and pushes run SDK checks only. Select `preflight` for a manual check without publishing.
+Merge the new `package.json` version into `main`, then create a `v<version>` Git tag on that merged commit and push the tag to `netaart/generation-sdk`. For example, for version `0.2.22` on the checked-out release commit:
+
+```sh
+git tag -a v0.2.22 -m 'Release 0.2.22'
+git push https://github.com/netaart/generation-sdk.git refs/tags/v0.2.22
+```
+
+Creating the remote tag starts **Actions → Publish to npm** automatically. The workflow requires the tagged commit to be in `main` and the tag to match the package version. To retry a failed release, rerun its Actions run with the existing tag.
 
 The workflow runs lint, typecheck, unit tests and build, then installs the packed SDK in a clean project to verify its API, model catalog and CLI. The publish job verifies the tarball's SHA-512 integrity, publishes that exact archive, and checks npm for the expected integrity and dist-tag (`latest` for stable versions, `next` for prereleases). Retrying an identical published version preserves its dist-tags. An existing version with different contents fails and needs a new version.
 

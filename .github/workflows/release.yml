@@ -1,28 +1,21 @@
 name: Publish to npm
 
 on:
-  workflow_dispatch:
-    inputs:
-      mode:
-        description: Publish the checked package, or only run the checks
-        type: choice
-        options: [publish, preflight]
-        default: publish
-        required: true
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
 jobs:
   check:
-    if: github.repository == 'netaart/generation-sdk' && github.ref == 'refs/heads/main'
+    if: github.repository == 'netaart/generation-sdk' && github.event.created && !github.event.deleted
     uses: ./.github/workflows/ci.yml
     with:
-      upload-package: ${{ inputs.mode == 'publish' }}
+      upload-package: true
 
   publish:
     needs: check
-    if: inputs.mode == 'publish'
     runs-on: ubuntu-latest
     concurrency:
       group: publish-npm
@@ -46,6 +39,7 @@ jobs:
           NPM_CONFIG_REGISTRY: https://registry.npmjs.org/
         run: |
           set -euo pipefail
+          [[ "$GITHUB_REF_NAME" == "v$VERSION" ]] || { echo 'Git tag does not match packed version' >&2; exit 1; }
           archives=(./package/*.tgz)
           [[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
           actual="sha512-$(openssl dgst -sha512 -binary "${archives[0]}" | openssl base64 -A)"
