@@ -1137,3 +1137,18 @@ try {
   }
 }
 ```
+
+## Publishing to npm
+
+Merge the new `package.json` version into `main`, then create a `v<version>` Git tag on that merged commit and push the tag to `netaart/generation-sdk`. For example, for version `0.2.22` on the checked-out release commit:
+
+```sh
+git tag -a v0.2.22 -m 'Release 0.2.22'
+git push https://github.com/netaart/generation-sdk.git refs/tags/v0.2.22
+```
+
+Creating the remote tag starts **Actions → Publish to npm** automatically. The workflow requires the tagged commit to be in `main` and the tag to match the package version. To retry a failed release, rerun its Actions run with the existing tag.
+
+The workflow runs lint, typecheck, unit tests and build, then installs the packed SDK in a clean project to verify its API, model catalog and CLI. The publish job verifies the tarball's SHA-512 integrity, publishes that exact archive, and checks npm for the expected integrity and dist-tag (`latest` for stable versions, `next` for prereleases). Retrying an identical published version preserves its dist-tags. An existing version with different contents fails and needs a new version.
+
+A package maintainer must authorize the GitHub Actions trusted publisher in the npm settings for `@neta-art/generation` before the first CI release. Use organization `netaart`, repository `generation-sdk`, workflow filename `release.yml`, an empty environment name, and **Allow npm publish**. GitHub exchanges its short-lived OIDC identity with npm; releases need no stored npm token or Cohub Space access.

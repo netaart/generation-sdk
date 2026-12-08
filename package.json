@@ -1,6 +1,6 @@
 {
   "name": "@neta-art/generation",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "description": "A lightweight multimodal generation SDK with built-in model presets and adapter-based provider calls.",
   "keywords": [
     "ai",
@@ -18,10 +18,10 @@
   "homepage": "https://www.neta.art/",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/talesofai/generation-sdk.git"
+    "url": "git+https://github.com/netaart/generation-sdk.git"
   },
   "bugs": {
-    "url": "https://github.com/talesofai/generation-sdk/issues"
+    "url": "https://github.com/netaart/generation-sdk/issues"
   },
   "license": "MIT",
   "type": "module",
