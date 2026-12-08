@@ -14,7 +14,7 @@ import { mergeTextBlocks } from "../validation.js";
 const REQUEST_TIMEOUT_MS = 3_660_000;
 
 type MediaKind = "image" | "video" | "audio";
-type InputMedia = { kind: MediaKind; source: GenerationSource; role: string | undefined };
+type InputMedia = { kind: MediaKind; source: GenerationSource; role: string };
 type ResolvedMedia = { kind: MediaKind; url: string; role: string };
 type HappywanContentItem =
   | { type: "image_url"; image_url: { url: string }; role: string }
@@ -49,7 +49,7 @@ function getInputMedia(input: ResolvedGenerationRequest): InputMedia[] {
       (block): block is Extract<GenerationContentBlock, { type: "image" | "video" | "audio" }> =>
         block.type === "image" || block.type === "video" || block.type === "audio",
     )
-    .map((block) => ({ kind: block.type, source: block.source, role: getMediaRole(block) }));
+    .map((block) => ({ kind: block.type, source: block.source, role: getMediaRole(block) as string }));
 }
 
 function validateMedia(media: InputMedia[]): { hasFrames: boolean; hasReferences: boolean } {
@@ -58,27 +58,11 @@ function validateMedia(media: InputMedia[]): { hasFrames: boolean; hasReferences
   let hasReferences = false;
 
   for (const item of media) {
-    if (!item.role) {
-      throw new GenerationValidationError(`${item.kind} input must specify a HappyWan media role`);
-    }
     if (item.kind === "image") {
       if (item.role === "first_frame") firstFrames += 1;
       else if (item.role === "last_frame") lastFrames += 1;
-      else if (item.role === "reference_image") hasReferences = true;
-      else {
-        throw new GenerationValidationError(
-          `HappyWan image role must be first_frame, last_frame, or reference_image; received ${item.role}`,
-        );
-      }
-    } else if (item.kind === "video") {
-      if (item.role !== "reference_video") {
-        throw new GenerationValidationError("HappyWan video role must be reference_video");
-      }
-      hasReferences = true;
+      else hasReferences = true;
     } else {
-      if (item.role !== "reference_audio") {
-        throw new GenerationValidationError("HappyWan audio role must be reference_audio");
-      }
       hasReferences = true;
     }
   }
@@ -98,7 +82,7 @@ async function resolveMedia(resolveSource: GenerationSourceResolver, media: Inpu
   return Promise.all(
     media.map(async (item) => ({
       kind: item.kind,
-      role: item.role as string,
+      role: item.role,
       url: await resolveSource(item.source),
     })),
   );

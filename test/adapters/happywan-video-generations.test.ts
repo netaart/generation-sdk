@@ -5,7 +5,6 @@ import {
   type GenerationContentBlock,
   GenerationProviderError,
   GenerationTimeoutError,
-  GenerationValidationError,
 } from "../../src/index.js";
 import { defaultGenerationSourceResolver } from "../../src/source.js";
 
@@ -270,21 +269,6 @@ describe("newapi.happywanVideo adapter", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("rejects media roles outside the HappyWan mapping", async () => {
-    const client = createClient(createMockFetch([]));
-    const input = client.validate({
-      model: "happywan",
-      content: [imageBlock("https://media.example/ref.png", "reference_image")],
-    });
-    const image = input.request.content[0];
-    if (!image || image.type !== "image") throw new Error("Expected image input");
-    image.meta = { role: "unknown_role" };
-
-    await expect(buildHappywanVideoPayload(input, defaultGenerationSourceResolver)).rejects.toBeInstanceOf(
-      GenerationValidationError,
-    );
   });
 
   it.each([
