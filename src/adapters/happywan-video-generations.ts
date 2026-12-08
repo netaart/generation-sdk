@@ -32,6 +32,14 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
+function normalizeResolution(value: unknown, fallback: unknown): unknown {
+  const raw = typeof value === "number" && Number.isInteger(value) ? String(value) : asString(value);
+  if (!raw) return fallback;
+  if (/^(480|720|1080)$/i.test(raw)) return `${raw}P`;
+  if (/^(480|720|1080)P$/i.test(raw)) return raw;
+  return fallback;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
@@ -264,9 +272,9 @@ export async function happywanVideoGenerationsAdapter(
         task_id: taskId,
         status: status.status,
         usage: status.usage,
-        resolution: asString(status.usage?.SR) ?? payload.resolution,
+        resolution: normalizeResolution(status.usage?.SR, payload.resolution),
         ratio: asString(status.usage?.ratio) ?? payload.ratio,
-        duration: status.usage?.duration ?? payload.duration,
+        duration: status.usage?.output_video_duration ?? (payload.duration === -1 ? undefined : payload.duration),
       });
       const result: GenerationContentBlock[] = [
         { type: "video", source: { type: "url", url: status.videoUrl }, meta: videoMeta },
