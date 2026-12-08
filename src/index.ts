@@ -6,6 +6,7 @@ export {
   builtinGenerationAdapters,
   geminiGenerateContentAdapter,
   getGenerationAdapter,
+  happywanVideoGenerationsAdapter,
   klingVideoGenerationsAdapter,
   meshyTasksAdapter,
   minimaxH3VideoGenerationsAdapter,

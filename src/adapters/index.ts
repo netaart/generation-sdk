@@ -7,6 +7,7 @@ import { audioTranscriptionAdapter } from "./audio-transcription.js";
 import { audioVoiceCloneAdapter } from "./audio-voice-clone.js";
 import { audioVoiceManagementAdapter } from "./audio-voice-management.js";
 import { geminiGenerateContentAdapter } from "./gemini-generate-content.js";
+import { happywanVideoGenerationsAdapter } from "./happywan-video-generations.js";
 import { klingVideoGenerationsAdapter } from "./kling-video-generations.js";
 import { meshyTasksAdapter } from "./meshy-tasks.js";
 import { minimaxH3VideoGenerationsAdapter } from "./minimax-h3-video-generations.js";
@@ -21,6 +22,7 @@ export const builtinGenerationAdapters: Record<string, GenerationAdapter> = {
   "newapi.audioTranscription": audioTranscriptionAdapter,
   "newapi.audioVoiceClone": audioVoiceCloneAdapter,
   "newapi.audioVoiceManagement": audioVoiceManagementAdapter,
+  "newapi.happywanVideo": happywanVideoGenerationsAdapter,
   "openai.audioSpeech": audioSpeechAdapter,
   "gemini.generateContent": geminiGenerateContentAdapter,
   "kling.videoGenerations": klingVideoGenerationsAdapter,
@@ -53,6 +55,7 @@ export * from "./audio-generations.js";
 export * from "./audio-speech.js";
 export * from "./audio-transcription.js";
 export * from "./gemini-generate-content.js";
+export * from "./happywan-video-generations.js";
 export * from "./kling-video-generations.js";
 export * from "./meshy-tasks.js";
 export * from "./minimax-h3-video-generations.js";

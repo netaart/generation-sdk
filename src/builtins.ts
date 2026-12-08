@@ -295,6 +295,117 @@ function minimaxH3VideoParameters() {
   } satisfies GenerationModelDeclaration["parameters"];
 }
 
+const happywanVideoDescription =
+  "Alibaba Cloud HappyWan standard video generation for text, first/last-frame, reference-image, reference-video, and reference-audio inputs. Provide a prompt or at least one media item. Media requires meta.role: images use first_frame, last_frame, or reference_image (up to 50 references); videos use reference_video (up to 10); audio uses reference_audio (up to 10). First/last-frame images cannot be mixed with reference media, and each frame role may appear once. In prompts, refer to materials as image 1, video 1, or audio 1; numbering is one-based and follows the request order within each media kind. Text and frame modes require task_type=auto. Edit mode requires ratio=adaptive and duration=-1; extend mode requires ratio=adaptive and permits only reference_video media. Successful source URLs are temporary (valid for 24 hours); do not rely on or persist the original URL.";
+
+const happywanVideoContentInput = [
+  {
+    type: "text",
+    required: false,
+    max: 16,
+    maxChars: 25000,
+    merge: "newline",
+    description:
+      "Optional prompt text. A prompt or at least one media item is required; total prompt length is limited to 25,000 characters.",
+  },
+  {
+    type: "image",
+    required: false,
+    max: 50,
+    sources: ["url"],
+    roles: ["first_frame", "last_frame", "reference_image"],
+    roleRequired: true,
+    description:
+      "Image input with required meta.role first_frame, last_frame, or reference_image. At most one first and one last frame; up to 50 reference images. Frame images cannot be mixed with reference media.",
+  },
+  {
+    type: "video",
+    required: false,
+    max: 10,
+    sources: ["url"],
+    roles: ["reference_video"],
+    roleRequired: true,
+    description: "Reference video URL with required meta.role reference_video; up to 10 inputs.",
+  },
+  {
+    type: "audio",
+    required: false,
+    max: 10,
+    sources: ["url"],
+    roles: ["reference_audio"],
+    roleRequired: true,
+    description: "Reference audio input with required meta.role reference_audio; up to 10 inputs.",
+  },
+] satisfies GenerationModelDeclaration["content"]["input"];
+
+const happywanVideoParameters = {
+  duration: {
+    type: "integer",
+    optional: true,
+    default: 5,
+    min: -1,
+    max: 45,
+    description: "Output duration in seconds, from 2 to 45, or -1 for automatic duration. Edit mode requires -1.",
+  },
+  resolution: {
+    type: "string",
+    optional: true,
+    default: "720P",
+    enum: ["480P", "720P", "1080P"],
+    description: "Output resolution. Defaults to 720P to avoid the provider's more expensive default resolution.",
+  },
+  ratio: {
+    type: "string",
+    optional: true,
+    default: "adaptive",
+    enum: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+    description: "Output aspect ratio. Edit and extend modes require adaptive.",
+  },
+  audio: {
+    type: "boolean",
+    optional: true,
+    default: true,
+    description: "Generate audio with the video when supported.",
+  },
+  return_last_frame: {
+    type: "boolean",
+    optional: true,
+    default: false,
+    description: "Also return the generated video's final frame as an image.",
+  },
+  task_type: {
+    type: "string",
+    optional: true,
+    default: "auto",
+    enum: ["auto", "reference", "edit", "extend"],
+    description:
+      "Reference task mode. Text and first/last-frame modes require auto; edit and extend have additional parameter and media constraints.",
+  },
+  output_format: {
+    type: "string",
+    optional: true,
+    default: "mp4",
+    enum: ["mp4", "mov"],
+    description: "Output video container format.",
+  },
+  poll_interval: {
+    type: "integer",
+    optional: true,
+    default: 5,
+    min: 1,
+    max: 30,
+    description: "Seconds between task status checks.",
+  },
+  max_wait: {
+    type: "integer",
+    optional: true,
+    default: 1800,
+    min: 30,
+    max: 3600,
+    description: "Maximum seconds to wait for task completion (up to one hour).",
+  },
+} satisfies GenerationModelDeclaration["parameters"];
+
 function klingVideoParameters(options: {
   maxDuration: number;
   negativePrompt?: boolean;
@@ -2430,6 +2541,32 @@ const builtinModels = [
           model: "minimax-h3-unrestricted",
           content: [{ type: "text", text: "a red cube rotating on a white table" }],
           parameters: { duration: 15, resolution: "1920x1080", ratio: "16:9" },
+        },
+      },
+    ],
+  },
+  {
+    schema: MODEL_SCHEMA,
+    model: "happywan",
+    title: "HappyWan",
+    category: "video",
+    description: happywanVideoDescription,
+    pricing: {
+      unit: "second",
+      min: 0.041256,
+      max: 0.165024,
+      note: "Global list USD per input/output second; 480P $0.041256, 720P $0.082512, 1080P $0.165024",
+    },
+    adapter: { type: "newapi.happywanVideo" },
+    content: { input: happywanVideoContentInput },
+    parameters: happywanVideoParameters,
+    examples: [
+      {
+        title: "Text to video",
+        request: {
+          model: "happywan",
+          content: [{ type: "text", text: "a red cube rotating on a white table" }],
+          parameters: { duration: 5, resolution: "720P", ratio: "adaptive" },
         },
       },
     ],

@@ -72,6 +72,7 @@ describe("config", () => {
         "z-image-turbo",
       ],
       video: [
+        "happywan",
         "kling-image-to-video",
         "kling-multi-image-to-video",
         "kling-omni-video",
