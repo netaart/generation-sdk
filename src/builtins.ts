@@ -1746,6 +1746,143 @@ const builtinModels = [
   },
   {
     schema: MODEL_SCHEMA,
+    model: "inworld-voice-management",
+    title: "Inworld Voice Management",
+    category: "audio",
+    hidden: true,
+    description:
+      "Design preview-only drafts, explicitly publish a selected draft, or read custom voices and capacity. Design returns JSON metadata and inline audio previews; other operations return JSON text. Use inworld-voice-delete to delete.",
+    adapter: { type: "newapi.audioVoiceManagement", routingModel: "inworld-tts-2-flash" },
+    content: { input: [] },
+    parameters: {
+      operation: {
+        type: "string",
+        enum: ["design", "publish", "list", "get", "capacity"],
+        description: "Operation to run.",
+      },
+    },
+    operations: {
+      design: {
+        title: "Design voice drafts",
+        content: {
+          input: [{ type: "text", required: true, max: 1, description: "Description of the desired voice." }],
+        },
+        parameters: {
+          preview_text: { type: "string", description: "Text the previews should speak." },
+          language: { type: "string", optional: true, description: "BCP-47 language tag; omit for auto-detection." },
+          candidates: {
+            type: "integer",
+            optional: true,
+            min: 1,
+            max: 3,
+            description: "Number of drafts. The server defaults to one.",
+          },
+          design_prompt_mode: {
+            type: "string",
+            optional: true,
+            enum: ["DESIGN_PROMPT_MODE_ASSISTED", "DESIGN_PROMPT_MODE_VERBATIM"],
+            description: "Optional Inworld design prompt mode.",
+          },
+        },
+      },
+      publish: {
+        title: "Publish a selected draft",
+        content: { input: [{ type: "text", required: true, max: 1, description: "Exact draft ID from design." }] },
+        parameters: {
+          tags: {
+            type: "array",
+            optional: true,
+            items: { type: "string" },
+            max: 20,
+            description: "Tags to attach to the published voice.",
+          },
+        },
+      },
+      list: {
+        title: "List custom voices",
+        content: { input: [{ type: "text", required: true, max: 1, description: 'Literal text "list".' }] },
+        parameters: {
+          limit: {
+            type: "integer",
+            optional: true,
+            min: 1,
+            max: 1000,
+            description: "Page size. The server defaults to 100.",
+          },
+          page_token: { type: "string", optional: true, description: "Opaque next_page_token from the previous page." },
+          tag: { type: "string", optional: true, description: "Only return custom voices carrying this tag." },
+        },
+      },
+      get: {
+        title: "Get a custom voice",
+        content: { input: [{ type: "text", required: true, max: 1, description: "Exact voice ID." }] },
+      },
+      capacity: {
+        title: "Get custom-voice capacity",
+        content: { input: [{ type: "text", required: true, max: 1, description: 'Literal text "capacity".' }] },
+      },
+    },
+    examples: [
+      {
+        title: "Design two drafts to audition",
+        request: {
+          model: "inworld-voice-management",
+          content: [{ type: "text", text: "A calm documentary narrator with clear diction." }],
+          parameters: { operation: "design", preview_text: "At dawn the harbor came to life.", candidates: 2 },
+        },
+      },
+      {
+        title: "Publish the chosen draft with tags",
+        request: {
+          model: "inworld-voice-management",
+          content: [{ type: "text", text: "Workspace__DraftId" }],
+          parameters: { operation: "publish", tags: ["sdk-dev"] },
+        },
+      },
+      {
+        title: "List tagged custom voices",
+        request: {
+          model: "inworld-voice-management",
+          content: [{ type: "text", text: "list" }],
+          parameters: { operation: "list", limit: 20, tag: "sdk-dev" },
+        },
+      },
+      {
+        title: "Get the published voice",
+        request: {
+          model: "inworld-voice-management",
+          content: [{ type: "text", text: "Workspace__DraftId" }],
+          parameters: { operation: "get" },
+        },
+      },
+      {
+        title: "Get capacity",
+        request: {
+          model: "inworld-voice-management",
+          content: [{ type: "text", text: "capacity" }],
+          parameters: { operation: "capacity" },
+        },
+      },
+    ],
+  },
+  {
+    schema: MODEL_SCHEMA,
+    model: "inworld-voice-delete",
+    title: "Inworld Voice Delete",
+    category: "audio",
+    hidden: true,
+    description: "Delete one custom Inworld voice by exact ID. Returns a JSON deletion acknowledgement, not speech.",
+    adapter: { type: "newapi.audioVoiceManagement", routingModel: "inworld-tts-2-flash", operation: "delete" },
+    content: { input: [{ type: "text", required: true, max: 1, description: "Exact voice ID to delete." }] },
+    examples: [
+      {
+        title: "Delete a voice by ID",
+        request: { model: "inworld-voice-delete", content: [{ type: "text", text: "Workspace__OwnedVoiceId" }] },
+      },
+    ],
+  },
+  {
+    schema: MODEL_SCHEMA,
     model: "song2",
     title: "Song 2",
     category: "audio",

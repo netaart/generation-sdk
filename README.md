@@ -187,6 +187,69 @@ Use `inworld-tts-2` only if its synthesis route uses the same Inworld account. V
 
 The current new-api voice-create response does not include `usage.cost`. Verify gateway audit records separately from Cohub end-user billing: Cohub's generation charge is skipped as `missing_cost` when the response lacks a positive cost. A gateway audit record does not prove a Cohub charge.
 
+## Inworld voice management
+
+`inworld-voice-management` selects `design`, `publish`, `list`, `get`, or `capacity` with `parameters.operation`. `inworld-voice-delete` is a separate, fixed delete declaration. Both route via `inworld-tts-2-flash` by default and use new-api's [`/v1/audio/voices` contract](https://git.talesofai.com/talesofai/new-api/src/commit/6fe3227a70815e38550e5302cf0e505b7727e6a2/docs/audio-voices.md). With the SDK, use `generateResult()` and the text/parameters shown below; `result.content` is equivalent to the Cohub API task's `result.output`.
+
+- **Through Cohub:** The CLI does not need changes, but the API and Worker need an SDK with this adapter, enabled declarations, and authorized gateway credentials. Cohub dev and prod deliberately share the default production Router/new-api route. Voice management through Router requires its [single-shot synchronous fix (#238)](https://git.talesofai.com/talesofai/neta-router/pulls/238) to be deployed. Do not redirect a Cohub Worker to new-api dev for this check.
+- **Standalone SDK dev smoke:** With separate approval, use a standalone client with `baseUrl` set to new-api dev and a dev credential allowed to manage the routed account. Confirm design pricing and arrange cleanup of the exact published voice before mutating anything. This bypasses Router and does not validate Cohub or its default route.
+
+**Blocker for real Chat previews:** The deployed Cohub Worker serializes completed task results, including inline audio, into `bullmq.job.completed` logs. Before enabling previews in a real Chat, make a separate Worker logging change to emit a completion summary or omit media payloads from the log only. The preview bytes must remain in the task output; do not upload them publicly or strip them from the result to work around logging.
+
+### Design and audition in a Chat
+
+From the Space workspace, save the previews instead of printing JSON containing base64. Each invocation needs one text block; here it is the voice description, while `preview_text` is what the candidates say. `candidates` is optional (1–3). Design does not publish any voice.
+
+```bash
+PREVIEWS=$(mktemp -d ./voice-previews.XXXXXX)
+cohub generate 'A calm documentary narrator with clear diction.' \
+  -m inworld-voice-management \
+  --parameters '{"operation":"design","preview_text":"At dawn the harbor came to life.","candidates":2}' \
+  --output "$PREVIEWS"
+```
+
+Output block zero is JSON text (`generation-1.txt`); each `.data[]` entry has its exact draft `.id`, `status: "draft"`, and a zero-based `.preview_output_index` into the full output array. The corresponding `audio` block carries `meta.voice_id` and the original `source.mediaType` and bytes. Inworld returns WAV, but Cohub v2.121.0's `--output` names inline audio `generation-N-preview.bin`, where `N` is the one-based output position. Rename the files without transcoding and print a workspace-relative Markdown link for each draft:
+
+```bash
+jq -r '.data[] | [.preview_output_index, .id] | @tsv' "$PREVIEWS/generation-1.txt" |
+while IFS=$'\t' read -r index id; do
+  wav="$PREVIEWS/preview-$index.wav"
+  mv "$PREVIEWS/generation-$((index + 1))-preview.bin" "$wav"
+  printf 'Draft %s (ID: `%s`)\n\n[Play draft %s](%s)\n\n' "$index" "$id" "$index" "$wav"
+done
+```
+
+Put those Markdown links on their own lines in the Chat reply, or open the WAVs in Space Files. This does not upload them to a public CDN. The v2.121.0 task **Output** panel has a code path for inline audio (`Output 2` corresponds to index `1`); browser playback has not been verified. A normal agent Chat can keep `COHUB_TURN_ID`. In a direct generation turn, Cohub can serialize the inline result into its generation message, but the Chat timeline's automatic media player only handles **URL** sources. Do not paste raw `--json` output or a data URL into the Chat. For an API client, fetch the full task detail (`GET /api/tasks/<taskRunId>`, not a task-list projection), use `run.result.output`, check that `output[preview_output_index].meta.voice_id` matches the draft ID, and decode the audio block's `source.data` using its `source.mediaType`.
+
+### Select, read, and clean up
+
+Set `DRAFT_ID` to the **one** ID chosen after listening. Publish may attach tags and must return that same ID as `active`; only then pass it as `parameters.voice` to a separate `inworld-tts-2-flash` synthesis request (or `inworld-tts-2` on the same account). Inworld drafts are preview-only, not listed or usable for synthesis, and cannot be fetched or deleted; discard unselected candidates.
+
+```bash
+# Publish the selected draft only; use a tag approved for the environment.
+cohub generate -m inworld-voice-management \
+  --parameters '{"operation":"publish","tags":["sdk-dev"]}' -- "$DRAFT_ID"
+
+# Exact active ID returned by publish (the same ID).
+VOICE_ID="$DRAFT_ID"
+cohub generate -m inworld-voice-management --param operation=get -- "$VOICE_ID"
+
+cohub generate list -m inworld-voice-management \
+  --parameters '{"operation":"list","tag":"sdk-dev","limit":20}'
+# If the result has next_page_token, copy it exactly into NEXT_PAGE_TOKEN.
+cohub generate list -m inworld-voice-management --parameters "$(jq -nc \
+  --arg token "$NEXT_PAGE_TOKEN" '{operation:"list",tag:"sdk-dev",limit:20,page_token:$token}')"
+
+cohub generate capacity -m inworld-voice-management --param operation=capacity
+
+# Destructive: use only the exact active ID you intend to remove.
+cohub generate -m inworld-voice-delete -- "$VOICE_ID"
+```
+
+`list` and `capacity` are literal text labels required for the CLI/API's nonempty content rule; they are not sent as provider prompts. List results are custom voices for the **routed account**, not a per-user inventory. Use the returned pagination token rather than constructing one; listing is not a snapshot. Capacity reports the gateway's `used` and `max`, including `max: null`. Voice IDs are passed unchanged and must be a single path segment (no slash). Delete requires a matching JSON acknowledgement (`deleted: true`); it does not synthesize a status or turn a `404 voice_not_found` into success. The SDK sends one request per mutation invocation and does not retry; this does not guarantee exactly-once execution. Check the account state after an unconfirmed result before resubmitting.
+
+new-api prices design per request, not per candidate. Publish/delete are zero-quota audit operations; list/get/capacity are unbilled at new-api. The pinned controller does not return `usage.cost` for these calls, so this SDK does not supply a price or infer zero cost. Cohub's success charge is skipped as `missing_cost` if no positive provider cost is returned; this does not bypass any admission or balance checks.
+
 ## Speech to text
 
 Doubao ASR 2.0 (`volc.seedasr.auc`) accepts exactly one audio URL and returns a text block. The gateway must support JSON requests to `/v1/audio/transcriptions` and have an enabled Volcengine speech channel.
