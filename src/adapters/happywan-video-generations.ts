@@ -26,8 +26,6 @@ type HappywanTaskResult = {
   lastFrameUrl?: string | undefined;
   failReason?: string | undefined;
   usage?: Record<string, unknown> | undefined;
-  resolution?: string | undefined;
-  ratio?: string | undefined;
 };
 
 function asString(value: unknown): string | undefined {
@@ -188,7 +186,7 @@ export function parseHappywanTaskResult(response: unknown): HappywanTaskResult {
   const nested = isRecord(data?.data) ? data.data : undefined;
   const output = isRecord(nested?.output) ? nested.output : undefined;
   const metadata = isRecord(root.metadata) ? root.metadata : undefined;
-  const dataMetadata = isRecord(data?.metadata) ? data.metadata : undefined;
+  const nestedMetadata = isRecord(nested?.metadata) ? nested.metadata : undefined;
   const error = isRecord(root.error) ? root.error : isRecord(data?.error) ? data.error : undefined;
   const usage = isRecord(nested?.usage) ? nested.usage : undefined;
   const failReason =
@@ -197,17 +195,13 @@ export function parseHappywanTaskResult(response: unknown): HappywanTaskResult {
   return {
     status: normalizeStatus(data?.status ?? root.status),
     videoUrl:
-      asString(metadata?.url) ??
-      asString(dataMetadata?.url) ??
-      asString(data?.result_url) ??
-      asString(root.result_url) ??
-      asString(output?.video_url),
+      asString(metadata?.url) ?? asString(data?.result_url) ?? asString(root.result_url) ?? asString(output?.video_url),
     lastFrameUrl:
-      asString(metadata?.last_frame_url) ?? asString(dataMetadata?.last_frame_url) ?? asString(output?.last_frame_url),
+      asString(metadata?.last_frame_url) ??
+      asString(nestedMetadata?.last_frame_url) ??
+      asString(output?.last_frame_url),
     failReason,
     usage,
-    resolution: asString(nested?.resolution) ?? asString(output?.resolution) ?? asString(data?.resolution),
-    ratio: asString(nested?.ratio) ?? asString(output?.ratio) ?? asString(data?.ratio),
   };
 }
 
@@ -270,8 +264,8 @@ export async function happywanVideoGenerationsAdapter(
         task_id: taskId,
         status: status.status,
         usage: status.usage,
-        resolution: status.resolution ?? asString(status.usage?.SR) ?? payload.resolution,
-        ratio: status.ratio ?? asString(status.usage?.ratio) ?? payload.ratio,
+        resolution: asString(status.usage?.SR) ?? payload.resolution,
+        ratio: asString(status.usage?.ratio) ?? payload.ratio,
         duration: status.usage?.duration ?? payload.duration,
       });
       const result: GenerationContentBlock[] = [

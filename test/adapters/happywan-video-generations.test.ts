@@ -154,12 +154,24 @@ describe("newapi.happywanVideo adapter", () => {
     const calls: FetchCall[] = [];
     const fetch = createMockFetch(calls, [
       {
+        code: "success",
         data: {
-          status: "completed",
+          id: "task-happywan",
+          status: "SUCCESS",
           data: {
-            output: {
-              video_url: "https://cdn.example/video.mp4",
+            id: "task-happywan",
+            status: "SUCCESS",
+            output: { video_url: "https://cdn.example/video.mp4" },
+            metadata: {
               last_frame_url: "https://cdn.example/last.png",
+              usage: {
+                duration: 8,
+                input_video_duration: 3,
+                output_video_duration: 5,
+                SR: "720P",
+                ratio: "16:9",
+                fps: 24,
+              },
             },
             usage: {
               duration: 8,
