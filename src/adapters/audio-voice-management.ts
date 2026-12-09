@@ -12,6 +12,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
+import { validateVoiceTag } from "./audio-voice-common.js";
 
 const VOICES_PATH = "/v1/audio/voices";
 const REQUEST_TIMEOUT_MS = 210_000;
@@ -37,20 +38,6 @@ function validId(value: unknown): value is string {
     // new-api matches the decoded path, so even an encoded slash would split the segment.
     !/[/\p{Cc}\p{Cs}]/u.test(value)
   );
-}
-
-function validateTag(tag: unknown): void {
-  if (
-    typeof tag !== "string" ||
-    !tag ||
-    tag.trim() !== tag ||
-    Buffer.byteLength(tag) > 64 ||
-    /["\\\p{Cc}]/u.test(tag)
-  ) {
-    throw new GenerationValidationError(
-      "Voice tags must be 1–64 bytes with no surrounding whitespace, quotes, backslashes or control characters",
-    );
-  }
 }
 
 function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
@@ -98,7 +85,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
         throw new GenerationValidationError(`Use the literal text ${operation} for this operation`);
       if (operation === "list") {
         const { limit, page_token, tag } = input.parameters;
-        if (tag !== undefined) validateTag(tag);
+        if (tag !== undefined) validateVoiceTag(tag);
         if (typeof page_token === "string" && !page_token.trim()) {
           throw new GenerationValidationError("Omit page_token for the first page, or provide a non-empty token");
         }
@@ -119,7 +106,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
       const path = `${VOICES_PATH}/${encodeURIComponent(text)}`;
       if (operation === "publish") {
         const { tags } = input.parameters;
-        if (Array.isArray(tags)) tags.forEach(validateTag);
+        if (Array.isArray(tags)) tags.forEach(validateVoiceTag);
         return {
           operation,
           id: text,

@@ -5,15 +5,24 @@ import {
   GenerationError,
   GenerationProviderError,
   type GenerationSource,
+  GenerationValidationError,
 } from "../../src/index.js";
 
 const sampleUrl = "https://example.com/reference.wav?signature=private-sample";
 const voiceId = "Workspace__CaseSensitiveId";
 const urlSource = { type: "url", url: sampleUrl } as const;
-const request = (source: GenerationSource = urlSource): GenerateRequest => ({
+const request = (
+  source: GenerationSource = urlSource,
+  meta?: Record<string, unknown>,
+  parameters?: Record<string, unknown>,
+): GenerateRequest => ({
   model: "inworld-voice-clone",
-  content: [{ type: "audio", source }],
+  content: [{ type: "audio", source, ...(meta ? { meta } : {}) }],
+  ...(parameters ? { parameters } : {}),
 });
+
+const cloneParameters = { language: "zh-CN", tags: ["managed-cache"], remove_background_noise: false };
+const transcript = "Welcome to the harbor. The weather is clear today.";
 
 it.each<{ input: string; source: GenerationSource; audio: object }>([
   { input: "URL", source: urlSource, audio: { url: sampleUrl } },
@@ -22,13 +31,17 @@ it.each<{ input: string; source: GenerationSource; audio: object }>([
     source: { type: "base64", mediaType: "audio/wav", data: "UklGRg==" },
     audio: { data: "UklGRg==" },
   },
-])("posts $input audio once and returns the raw active voice ID", async ({ source, audio }) => {
+])("maps clone options for $input audio and returns the raw active voice ID", async ({ source, audio }) => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
     Response.json({ object: "audio.voice", id: voiceId, status: "active" }),
   );
   const client = createGenerationClient({ apiKey: "test", baseUrl: "https://gateway.example", fetch });
 
-  await expect(client.generateResult(request(source))).resolves.toEqual({ content: [{ type: "text", text: voiceId }] });
+  await expect(
+    client.generateResult(request(source, { role: "reference_audio", text: transcript }, cloneParameters)),
+  ).resolves.toEqual({
+    content: [{ type: "text", text: voiceId }],
+  });
   expect(fetch).toHaveBeenCalledExactlyOnceWith(
     "https://gateway.example/v1/audio/voices",
     expect.objectContaining({ method: "POST", redirect: "error" }),
@@ -37,7 +50,42 @@ it.each<{ input: string; source: GenerationSource; audio: object }>([
     model: "inworld-tts-2-flash",
     type: "clone",
     audio,
+    language: "zh-CN",
+    tags: ["managed-cache"],
+    transcription: transcript,
+    provider_options: { remove_background_noise: false },
   });
+});
+
+it("keeps the original clone request body when optional fields are omitted", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ object: "audio.voice", id: voiceId, status: "active" }),
+  );
+  const client = createGenerationClient({ apiKey: "test", fetch });
+
+  await client.generate(request());
+  expect(fetch.mock.calls[0]?.[1]?.body).toBe(
+    JSON.stringify({ model: "inworld-tts-2-flash", type: "clone", audio: { url: sampleUrl } }),
+  );
+});
+
+it("rejects invalid clone options and audio transcripts before fetch", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>();
+  const client = createGenerationClient({ apiKey: "test", fetch });
+  for (const input of [
+    request(urlSource, undefined, { tags: ['invalid"tag'] }),
+    request(urlSource, undefined, { tags: Array(21).fill("managed-cache") }),
+    request(urlSource, undefined, { language: "  " }),
+    request(urlSource, undefined, { language: " en-US" }),
+    request(urlSource, { text: "  " }),
+    request(urlSource, { text: 1 }),
+    request(urlSource, { unknown: "value" }),
+    { ...request(), meta: { text: transcript } },
+    { ...request(), metadata: { text: transcript } },
+  ]) {
+    await expect(client.generate(input)).rejects.toBeInstanceOf(GenerationValidationError);
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 it.each<{ failure: string; respond: typeof fetch; expected: string }>([
