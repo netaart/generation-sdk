@@ -35,18 +35,24 @@ function cloneOptions(
   }
   const currentTranscript = input.request.meta?.text;
   const legacyTranscript = input.request.metadata?.text;
+  const contentTranscript = block.meta?.text;
+  for (const [source, value] of [
+    ["meta.text", currentTranscript],
+    ["metadata.text", legacyTranscript],
+    ["audio meta.text", contentTranscript],
+  ] as const) {
+    if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+      throw new GenerationValidationError(`Voice clone ${source} must be a non-empty transcript`);
+    }
+  }
   if (currentTranscript !== undefined && legacyTranscript !== undefined && currentTranscript !== legacyTranscript) {
     throw new GenerationValidationError("Voice clone transcript in meta.text and metadata.text must match");
   }
   const requestTranscript = currentTranscript ?? legacyTranscript;
-  const contentTranscript = block.meta?.text;
   if (contentTranscript !== undefined && requestTranscript !== undefined && requestTranscript !== contentTranscript) {
     throw new GenerationValidationError("Voice clone request-level text and audio meta.text must match");
   }
   const transcript = requestTranscript ?? input.meta.text;
-  if (transcript !== undefined && (typeof transcript !== "string" || !transcript.trim())) {
-    throw new GenerationValidationError("Voice clone meta.text must be a non-empty transcript");
-  }
   return {
     ...(language !== undefined ? { language } : {}),
     ...(tags !== undefined ? { tags } : {}),

@@ -138,6 +138,7 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
     request(urlSource, { text: 1 }),
     { ...request(), meta: { text: "  " } },
     { ...request(), metadata: { text: "  " } },
+    { ...request(), metadata: { text: null } },
     { ...request(), meta: { transcript } },
     { ...request(), metadata: { transcript } },
   ]) {
