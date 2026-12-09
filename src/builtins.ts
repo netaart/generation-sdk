@@ -204,6 +204,17 @@ const seedanceContentInput = [
   },
 ] satisfies GenerationModelDeclaration["content"]["input"];
 
+const seedance25ContentInput = seedanceContentInput.map((spec) =>
+  spec.type === "audio"
+    ? {
+        ...spec,
+        max: 10,
+        description:
+          "Optional public URL reference audio. Use meta.role reference_audio. Audio can be the only media input.",
+      }
+    : spec,
+);
+
 const minimaxH3ContentInput = [
   { type: "text", required: true, min: 1, max: 16, merge: "newline", description: "Video prompt." },
   {
@@ -2668,7 +2679,7 @@ const builtinModels = [
       "Seedance 2.5 video generation with text, image, video, and audio inputs. Supports 480p to 1080p. Priced above Seedance 2.0 on BytePlus list USD; 4K is not offered.",
     pricing: seedanceTokenPricing(6.4, 11.7),
     adapter: { type: "ark.videoGenerations" },
-    content: { input: seedanceContentInput },
+    content: { input: seedance25ContentInput },
     parameters: seedanceVideoParameters({
       resolution: "1080p",
       resolutions: ["480p", "720p", "1080p"],

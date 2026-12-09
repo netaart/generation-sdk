@@ -727,7 +727,7 @@ await client.generate({
 });
 ```
 
-Seedance reference audio uses a public URL and `meta.role: "reference_audio"`. Audio cannot be the only media input; include at least one image or video in the same request:
+Seedance reference audio uses a public URL and `meta.role: "reference_audio"`. Seedance 2.0 and 2.0 Fast accept up to 3 reference audio inputs and require at least one image or video when audio is present. Seedance 2.5 accepts up to 10 reference audio inputs and allows audio as the only media input.
 
 ```ts
 await client.generate({
