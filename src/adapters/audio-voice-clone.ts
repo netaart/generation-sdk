@@ -16,13 +16,6 @@ function cloneOptions(
   block: Extract<ResolvedGenerationRequest["request"]["content"][number], { type: "audio" }>,
 ) {
   const { language, tags, remove_background_noise: removeBackgroundNoise } = input.parameters;
-  for (const meta of [input.request.metadata, input.request.meta]) {
-    if (Object.keys(meta ?? {}).length > 0) {
-      throw new GenerationValidationError(
-        "Voice clone does not accept request-level metadata; put the transcript in audio content meta.text",
-      );
-    }
-  }
   if (language !== undefined && (typeof language !== "string" || !language || language.trim() !== language)) {
     throw new GenerationValidationError(
       "Omit language for auto-detection, or provide a language tag without surrounding whitespace",
@@ -32,14 +25,34 @@ function cloneOptions(
     if (!Array.isArray(tags)) throw new GenerationValidationError("Voice clone tags must be an array");
     tags.forEach(validateVoiceTag);
   }
-  const transcript = block.meta?.text;
-  if (transcript !== undefined && (typeof transcript !== "string" || !transcript.trim())) {
-    throw new GenerationValidationError("Voice clone audio meta.text must be a non-empty transcript");
+  for (const [source, meta] of [
+    ["meta", input.request.meta],
+    ["metadata", input.request.metadata],
+  ] as const) {
+    for (const key of Object.keys(meta ?? {})) {
+      if (key !== "text") throw new GenerationValidationError(`Unknown voice clone request ${source} field: ${key}`);
+    }
   }
-  for (const key of Object.keys(block.meta ?? {})) {
-    if (key !== "role" && key !== "text")
-      throw new GenerationValidationError(`Unknown voice clone audio field: ${key}`);
+  const currentTranscript = input.request.meta?.text;
+  const legacyTranscript = input.request.metadata?.text;
+  const contentTranscript = block.meta?.text;
+  for (const [source, value] of [
+    ["meta.text", currentTranscript],
+    ["metadata.text", legacyTranscript],
+    ["audio meta.text", contentTranscript],
+  ] as const) {
+    if (value !== undefined && (typeof value !== "string" || !value.trim())) {
+      throw new GenerationValidationError(`Voice clone ${source} must be a non-empty transcript`);
+    }
   }
+  if (currentTranscript !== undefined && legacyTranscript !== undefined && currentTranscript !== legacyTranscript) {
+    throw new GenerationValidationError("Voice clone transcript in meta.text and metadata.text must match");
+  }
+  const requestTranscript = currentTranscript ?? legacyTranscript;
+  if (contentTranscript !== undefined && requestTranscript !== undefined && requestTranscript !== contentTranscript) {
+    throw new GenerationValidationError("Voice clone request-level text and audio meta.text must match");
+  }
+  const transcript = requestTranscript ?? input.meta.text;
   return {
     ...(language !== undefined ? { language } : {}),
     ...(tags !== undefined ? { tags } : {}),

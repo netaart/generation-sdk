@@ -35,6 +35,12 @@ parameters:
     type: boolean
     optional: true
     description: False for clean recordings; true to separate audio before cloning. Omit to use the upstream default.
+meta:
+  fields:
+    text:
+      type: string
+      optional: true
+      description: Transcript of the recording; use request meta.text or audio block meta.text. If both are set, they must match.
 examples:
   - title: Clone a reference recording
     request:
@@ -44,8 +50,8 @@ examples:
           source:
             type: url
             url: https://example.com/reference.wav
-          meta:
-            text: Welcome to the harbor. The weather is clear today.
+      meta:
+        text: Welcome to the harbor. The weather is clear today.
       parameters:
         language: en-US
         tags:
