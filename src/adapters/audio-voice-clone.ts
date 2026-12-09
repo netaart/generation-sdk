@@ -25,6 +25,19 @@ function cloneOptions(
     if (!Array.isArray(tags)) throw new GenerationValidationError("Voice clone tags must be an array");
     tags.forEach(validateVoiceTag);
   }
+  for (const [source, meta] of [
+    ["meta", input.request.meta],
+    ["metadata", input.request.metadata],
+  ] as const) {
+    for (const key of Object.keys(meta ?? {})) {
+      if (key !== "text") throw new GenerationValidationError(`Unknown voice clone request ${source} field: ${key}`);
+    }
+  }
+  const currentTranscript = input.request.meta?.text;
+  const legacyTranscript = input.request.metadata?.text;
+  if (currentTranscript !== undefined && legacyTranscript !== undefined && currentTranscript !== legacyTranscript) {
+    throw new GenerationValidationError("Voice clone transcript in meta.text and metadata.text must match");
+  }
   const contentTranscript = block.meta?.text;
   const transcript = input.meta.text;
   if (contentTranscript !== undefined && transcript !== contentTranscript) {

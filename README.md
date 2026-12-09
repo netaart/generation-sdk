@@ -176,7 +176,7 @@ In Cohub, once the model is enabled, run:
 cohub generate -m inworld-voice-clone --audio ./reference.wav --inline
 ```
 
-In Cohub Chat, pass the recording transcript as request-level `--meta`. The CLI input resolves through the model's declared `meta.fields.text` and is forwarded to new-api as `transcription`:
+In Cohub Chat, pass the recording transcript as request-level `--meta`. The CLI input resolves through the model's declared `meta.fields.text` and is forwarded to new-api as `transcription`; if request-level and audio-block transcripts are both supplied, they must match:
 
 ```bash
 cohub generate -m inworld-voice-clone --audio ./ref.wav \
@@ -184,7 +184,7 @@ cohub generate -m inworld-voice-clone --audio ./ref.wav \
   --parameters '{"language":"zh-CN","remove_background_noise":false,"tags":["managed-cache"]}'
 ```
 
-The SDK also accepts clone controls directly; the transcript may instead be placed in the audio block's `meta.text`:
+The SDK also accepts clone controls directly; callers may instead place the transcript in the audio block's `meta.text`:
 
 ```ts
 import { createGenerationClient } from "@neta-art/generation";

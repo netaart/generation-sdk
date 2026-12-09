@@ -38,7 +38,9 @@ it.each<{ input: string; source: GenerationSource; audio: object }>([
   const client = createGenerationClient({ apiKey: "test", baseUrl: "https://gateway.example", fetch });
 
   await expect(
-    client.generateResult(request(source, { role: "reference_audio", text: transcript }, cloneParameters)),
+    client.generateResult(
+      request(source, { role: "reference_audio", text: transcript, extra: "ignored" }, cloneParameters),
+    ),
   ).resolves.toEqual({
     content: [{ type: "text", text: voiceId }],
   });
@@ -62,18 +64,25 @@ it("maps Cohub request meta.text to the new-api transcription field", async () =
     Response.json({ object: "audio.voice", id: voiceId, status: "active" }),
   );
   const client = createGenerationClient({ apiKey: "test", fetch });
-  const input: GenerateRequest = { ...request(), meta: { text: transcript }, parameters: cloneParameters };
+  const inputs: GenerateRequest[] = [
+    { ...request(), meta: { text: transcript }, parameters: cloneParameters },
+    { ...request(), metadata: { text: transcript }, parameters: cloneParameters },
+    { ...request(urlSource, { text: transcript }), meta: { text: transcript }, parameters: cloneParameters },
+  ];
 
-  await client.generateResult(input);
-  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
-    model: "inworld-tts-2-flash",
-    type: "clone",
-    audio: { url: sampleUrl },
-    language: "zh-CN",
-    tags: ["managed-cache"],
-    transcription: transcript,
-    provider_options: { remove_background_noise: false },
-  });
+  for (const input of inputs) await client.generateResult(input);
+  expect(fetch).toHaveBeenCalledTimes(inputs.length);
+  for (const call of fetch.mock.calls) {
+    expect(JSON.parse(String(call[1]?.body))).toEqual({
+      model: "inworld-tts-2-flash",
+      type: "clone",
+      audio: { url: sampleUrl },
+      language: "zh-CN",
+      tags: ["managed-cache"],
+      transcription: transcript,
+      provider_options: { remove_background_noise: false },
+    });
+  }
 });
 
 it("keeps the original clone request body when optional fields are omitted", async () => {
@@ -98,6 +107,9 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
   await expect(client.generate(conflicting)).rejects.toThrow(
     "Voice clone transcript in request meta.text and audio meta.text must match",
   );
+  await expect(
+    client.generate({ ...request(), meta: { text: "Current transcript." }, metadata: { text: "Legacy transcript." } }),
+  ).rejects.toThrow("Voice clone transcript in meta.text and metadata.text must match");
   for (const input of [
     request(urlSource, undefined, { tags: ['invalid"tag'] }),
     request(urlSource, undefined, { tags: Array(21).fill("managed-cache") }),
@@ -105,6 +117,9 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
     request(urlSource, undefined, { language: " en-US" }),
     request(urlSource, { text: "  " }),
     request(urlSource, { text: 1 }),
+    { ...request(), meta: { text: "  " } },
+    { ...request(), meta: { transcript } },
+    { ...request(), metadata: { transcript } },
   ]) {
     await expect(client.generate(input)).rejects.toBeInstanceOf(GenerationValidationError);
   }

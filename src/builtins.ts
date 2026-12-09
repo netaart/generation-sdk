@@ -1872,7 +1872,8 @@ const builtinModels = [
         text: {
           type: "string",
           optional: true,
-          description: "Transcript of the recording; use request meta.text or audio block meta.text.",
+          description:
+            "Transcript of the recording; use request meta.text or audio block meta.text. If both are set, they must match.",
         },
       },
     },
