@@ -41,8 +41,6 @@ type ResolvedMedia = { kind: MediaKind; url: string; role: string | undefined };
 type VisualInputMedia = InputMedia & { kind: VisualKind };
 type VisualResolvedMedia = ResolvedMedia & { kind: VisualKind };
 
-const MAX_REFERENCE_AUDIO = 3;
-
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
@@ -119,16 +117,13 @@ function isVisualResolved(item: ResolvedMedia): item is VisualResolvedMedia {
   return item.kind === "image" || item.kind === "video";
 }
 
-function validateAudioInputs(audio: InputMedia[], visual: InputMedia[]): void {
+function validateAudioInputs(model: string, audio: InputMedia[], visual: InputMedia[]): void {
   for (const item of audio) {
     if (item.role !== "reference_audio") {
       throw new GenerationValidationError("Audio input must use meta.role reference_audio");
     }
   }
-  if (audio.length > MAX_REFERENCE_AUDIO) {
-    throw new GenerationValidationError(`Seedance supports at most ${MAX_REFERENCE_AUDIO} reference_audio files`);
-  }
-  if (audio.length > 0 && visual.length === 0) {
+  if (audio.length > 0 && visual.length === 0 && !isSeedance25Model(model)) {
     throw new GenerationValidationError("Seedance audio input requires at least one image or video");
   }
 }
@@ -313,7 +308,7 @@ export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput):
   }));
   const visualInput = inputMedia.filter(isVisualMedia);
   const audioInput = inputMedia.filter((item) => item.kind === "audio");
-  validateAudioInputs(audioInput, visualInput);
+  validateAudioInputs(input.declaration.model, audioInput, visualInput);
 
   const mode = classifyMedia(visualInput);
   const ratio = resolveRatio(input.declaration.model, mode, input.parameters, input.request.parameters, input.meta);

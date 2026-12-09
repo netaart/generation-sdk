@@ -235,7 +235,25 @@ describe("ark.videoGenerations adapter", () => {
     ]);
   });
 
-  it("rejects audio-only Seedance requests before resolving sources", async () => {
+  it("sends 10 Seedance 2.5 reference audio inputs without visual media", async () => {
+    const urls = Array.from({ length: 10 }, (_, index) => `https://example.com/reference-${index + 1}.mp3`);
+    const prompt = "cut between scenes to match the rhythm of the audio";
+    const { calls, output } = await runSuccessfulVideoGeneration(
+      [textBlock(prompt), ...urls.map((url) => audioBlock(url, { role: "reference_audio" }))],
+      { resolution: "480p", duration: 4 },
+      "seedance-2-5",
+    );
+    const body = parseCreateBody(calls);
+    const metadata = body.metadata as Record<string, unknown>;
+
+    expect(output[0]?.type).toBe("video");
+    expect(body.prompt).toBe(prompt);
+    expect(metadata.content).toEqual(
+      urls.map((url) => ({ type: "audio_url", audio_url: { url }, role: "reference_audio" })),
+    );
+  });
+
+  it("rejects audio-only Seedance 2.0 Fast requests before resolving sources", async () => {
     await expectVideoGenerationValidationError(
       [
         textBlock("this has audio but no visual reference"),
