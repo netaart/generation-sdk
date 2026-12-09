@@ -176,7 +176,15 @@ In Cohub, once the model is enabled, run:
 cohub generate -m inworld-voice-clone --audio ./reference.wav --inline
 ```
 
-The SDK also accepts optional clone controls: `language` is a BCP-47 tag (omit for automatic detection), `tags` has at most 20 entries, `remove_background_noise` is a boolean (use `false` for clean recordings; omission preserves the upstream default), and the audio block's optional `meta.text` supplies the transcript. For example:
+In Cohub Chat, pass the recording transcript as request-level `--meta`. The CLI input resolves through the model's declared `meta.fields.text` and is forwarded to new-api as `transcription`:
+
+```bash
+cohub generate -m inworld-voice-clone --audio ./ref.wav \
+  --meta '{"text":"Welcome to the harbor. The weather is clear today."}' \
+  --parameters '{"language":"zh-CN","remove_background_noise":false,"tags":["managed-cache"]}'
+```
+
+The SDK also accepts clone controls directly; the transcript may instead be placed in the audio block's `meta.text`:
 
 ```ts
 import { createGenerationClient } from "@neta-art/generation";

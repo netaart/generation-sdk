@@ -57,6 +57,25 @@ it.each<{ input: string; source: GenerationSource; audio: object }>([
   });
 });
 
+it("maps Cohub request meta.text to the new-api transcription field", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ object: "audio.voice", id: voiceId, status: "active" }),
+  );
+  const client = createGenerationClient({ apiKey: "test", fetch });
+  const input: GenerateRequest = { ...request(), meta: { text: transcript }, parameters: cloneParameters };
+
+  await client.generateResult(input);
+  expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toEqual({
+    model: "inworld-tts-2-flash",
+    type: "clone",
+    audio: { url: sampleUrl },
+    language: "zh-CN",
+    tags: ["managed-cache"],
+    transcription: transcript,
+    provider_options: { remove_background_noise: false },
+  });
+});
+
 it("keeps the original clone request body when optional fields are omitted", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>(async () =>
     Response.json({ object: "audio.voice", id: voiceId, status: "active" }),
@@ -72,6 +91,13 @@ it("keeps the original clone request body when optional fields are omitted", asy
 it("rejects invalid clone options and audio transcripts before fetch", async () => {
   const fetch = vi.fn<typeof globalThis.fetch>();
   const client = createGenerationClient({ apiKey: "test", fetch });
+  const conflicting: GenerateRequest = {
+    ...request(urlSource, { text: "Audio block transcript." }),
+    meta: { text: "Request transcript." },
+  };
+  await expect(client.generate(conflicting)).rejects.toThrow(
+    "Voice clone transcript in request meta.text and audio meta.text must match",
+  );
   for (const input of [
     request(urlSource, undefined, { tags: ['invalid"tag'] }),
     request(urlSource, undefined, { tags: Array(21).fill("managed-cache") }),
@@ -79,9 +105,6 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
     request(urlSource, undefined, { language: " en-US" }),
     request(urlSource, { text: "  " }),
     request(urlSource, { text: 1 }),
-    request(urlSource, { unknown: "value" }),
-    { ...request(), meta: { text: transcript } },
-    { ...request(), metadata: { text: transcript } },
   ]) {
     await expect(client.generate(input)).rejects.toBeInstanceOf(GenerationValidationError);
   }

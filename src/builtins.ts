@@ -1867,18 +1867,22 @@ const builtinModels = [
           "False for clean recordings; true to separate audio before cloning. Omit to use the upstream default.",
       },
     },
+    meta: {
+      fields: {
+        text: {
+          type: "string",
+          optional: true,
+          description: "Transcript of the recording; use request meta.text or audio block meta.text.",
+        },
+      },
+    },
     examples: [
       {
         title: "Clone a reference recording",
         request: {
           model: "inworld-voice-clone",
-          content: [
-            {
-              type: "audio",
-              source: { type: "url", url: "https://example.com/reference.wav" },
-              meta: { text: "Welcome to the harbor. The weather is clear today." },
-            },
-          ],
+          content: [{ type: "audio", source: { type: "url", url: "https://example.com/reference.wav" } }],
+          meta: { text: "Welcome to the harbor. The weather is clear today." },
           parameters: { language: "en-US", tags: ["managed-cache"], remove_background_noise: false },
         },
       },
