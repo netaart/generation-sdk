@@ -38,11 +38,12 @@ function cloneOptions(
   if (currentTranscript !== undefined && legacyTranscript !== undefined && currentTranscript !== legacyTranscript) {
     throw new GenerationValidationError("Voice clone transcript in meta.text and metadata.text must match");
   }
+  const requestTranscript = currentTranscript ?? legacyTranscript;
   const contentTranscript = block.meta?.text;
-  const transcript = input.meta.text;
-  if (contentTranscript !== undefined && transcript !== contentTranscript) {
-    throw new GenerationValidationError("Voice clone transcript in request meta.text and audio meta.text must match");
+  if (contentTranscript !== undefined && requestTranscript !== undefined && requestTranscript !== contentTranscript) {
+    throw new GenerationValidationError("Voice clone request-level text and audio meta.text must match");
   }
+  const transcript = requestTranscript ?? input.meta.text;
   if (transcript !== undefined && (typeof transcript !== "string" || !transcript.trim())) {
     throw new GenerationValidationError("Voice clone meta.text must be a non-empty transcript");
   }

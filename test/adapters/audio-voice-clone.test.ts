@@ -67,6 +67,19 @@ it("maps Cohub request meta.text to the new-api transcription field", async () =
   const inputs: GenerateRequest[] = [
     { ...request(), meta: { text: transcript }, parameters: cloneParameters },
     { ...request(), metadata: { text: transcript }, parameters: cloneParameters },
+    {
+      ...request(),
+      meta: { text: transcript },
+      metadata: { text: transcript },
+      parameters: cloneParameters,
+    },
+    {
+      ...request(),
+      meta: { text: undefined },
+      metadata: { text: transcript },
+      parameters: cloneParameters,
+    },
+    { ...request(urlSource, { text: transcript }), parameters: cloneParameters },
     { ...request(urlSource, { text: transcript }), meta: { text: transcript }, parameters: cloneParameters },
   ];
 
@@ -105,8 +118,14 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
     meta: { text: "Request transcript." },
   };
   await expect(client.generate(conflicting)).rejects.toThrow(
-    "Voice clone transcript in request meta.text and audio meta.text must match",
+    "Voice clone request-level text and audio meta.text must match",
   );
+  await expect(
+    client.generate({
+      ...request(urlSource, { text: "Audio block transcript." }),
+      metadata: { text: "Legacy request transcript." },
+    }),
+  ).rejects.toThrow("Voice clone request-level text and audio meta.text must match");
   await expect(
     client.generate({ ...request(), meta: { text: "Current transcript." }, metadata: { text: "Legacy transcript." } }),
   ).rejects.toThrow("Voice clone transcript in meta.text and metadata.text must match");
@@ -118,6 +137,7 @@ it("rejects invalid clone options and audio transcripts before fetch", async () 
     request(urlSource, { text: "  " }),
     request(urlSource, { text: 1 }),
     { ...request(), meta: { text: "  " } },
+    { ...request(), metadata: { text: "  " } },
     { ...request(), meta: { transcript } },
     { ...request(), metadata: { transcript } },
   ]) {
