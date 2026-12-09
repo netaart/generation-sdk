@@ -176,7 +176,27 @@ In Cohub, once the model is enabled, run:
 cohub generate -m inworld-voice-clone --audio ./reference.wav --inline
 ```
 
-An HTTP(S) URL also works for `--audio`. For private recordings, including those available only through signed URLs, prefer a local copy with `--inline`. This avoids a public upload, but the recording remains in the Cohub task payload. Set `VOICE_ID` to the returned text, then synthesize separately:
+The SDK also accepts optional clone controls: `language` is a BCP-47 tag (omit for automatic detection), `tags` has at most 20 entries, `remove_background_noise` is a boolean (use `false` for clean recordings; omission preserves the upstream default), and the audio block's optional `meta.text` supplies the transcript. For example:
+
+```ts
+import { createGenerationClient } from "@neta-art/generation";
+
+const client = createGenerationClient({ apiKey: process.env.NETA_ROUTER_API_KEY! });
+const result = await client.generateResult({
+  model: "inworld-voice-clone",
+  content: [
+    {
+      type: "audio",
+      source: { type: "url", url: "https://example.com/reference.wav" },
+      meta: { text: "Welcome to the harbor. The weather is clear today." },
+    },
+  ],
+  parameters: { language: "en-US", tags: ["managed-cache"], remove_background_noise: false },
+});
+const voiceId = result.content.find((block) => block.type === "text")?.text;
+```
+
+Cohub `--audio` also accepts HTTP(S) URLs. For private recordings, including those available only through signed URLs, prefer a local copy with `--inline`. This avoids a public upload, but the recording remains in the Cohub task payload. Set `VOICE_ID` to the returned text, then synthesize separately:
 
 ```bash
 cohub generate "This is a separate synthesis request." -m inworld-tts-2-flash \

@@ -18,7 +18,23 @@ content:
         - base64
       roles:
         - reference_audio
-      description: One authorized WAV or MP3 recording as an HTTP(S) URL or inline base64.
+      description: One authorized WAV or MP3 recording. Optional meta.text is its transcript.
+parameters:
+  language:
+    type: string
+    optional: true
+    description: BCP-47 language tag such as zh-CN; omit for automatic detection. Surrounding whitespace is not allowed.
+  tags:
+    type: array
+    optional: true
+    items:
+      type: string
+    max: 20
+    description: Up to 20 voice tags, each 1–64 UTF-8 bytes without surrounding whitespace, quotes, backslashes or control characters.
+  remove_background_noise:
+    type: boolean
+    optional: true
+    description: False for clean recordings; true to separate audio before cloning. Omit to use the upstream default.
 examples:
   - title: Clone a reference recording
     request:
@@ -28,3 +44,10 @@ examples:
           source:
             type: url
             url: https://example.com/reference.wav
+          meta:
+            text: Welcome to the harbor. The weather is clear today.
+      parameters:
+        language: en-US
+        tags:
+          - managed-cache
+        remove_background_noise: false

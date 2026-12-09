@@ -7,8 +7,48 @@ import {
 import { fetchTextWithTimeout, joinUrl } from "../http.js";
 import { extractGenerationResultFields, extractGenerationResultHeaderFields } from "../response-fields.js";
 import type { GenerationAdapter, GenerationAdapterInput, ResolvedGenerationRequest } from "../types.js";
+import { validateVoiceTag } from "./audio-voice-common.js";
 
 const REQUEST_TIMEOUT_MS = 210_000;
+
+function cloneOptions(
+  input: ResolvedGenerationRequest,
+  block: Extract<ResolvedGenerationRequest["request"]["content"][number], { type: "audio" }>,
+) {
+  const { language, tags, remove_background_noise: removeBackgroundNoise } = input.parameters;
+  for (const meta of [input.request.metadata, input.request.meta]) {
+    if (Object.keys(meta ?? {}).length > 0) {
+      throw new GenerationValidationError(
+        "Voice clone does not accept request-level metadata; put the transcript in audio content meta.text",
+      );
+    }
+  }
+  if (language !== undefined && (typeof language !== "string" || !language || language.trim() !== language)) {
+    throw new GenerationValidationError(
+      "Omit language for auto-detection, or provide a language tag without surrounding whitespace",
+    );
+  }
+  if (tags !== undefined) {
+    if (!Array.isArray(tags)) throw new GenerationValidationError("Voice clone tags must be an array");
+    tags.forEach(validateVoiceTag);
+  }
+  const transcript = block.meta?.text;
+  if (transcript !== undefined && (typeof transcript !== "string" || !transcript.trim())) {
+    throw new GenerationValidationError("Voice clone audio meta.text must be a non-empty transcript");
+  }
+  for (const key of Object.keys(block.meta ?? {})) {
+    if (key !== "role" && key !== "text")
+      throw new GenerationValidationError(`Unknown voice clone audio field: ${key}`);
+  }
+  return {
+    ...(language !== undefined ? { language } : {}),
+    ...(tags !== undefined ? { tags } : {}),
+    ...(transcript !== undefined ? { transcription: transcript } : {}),
+    ...(removeBackgroundNoise !== undefined
+      ? { provider_options: { remove_background_noise: removeBackgroundNoise } }
+      : {}),
+  };
+}
 
 function buildPayload(input: ResolvedGenerationRequest) {
   const model = input.declaration.adapter.routingModel;
@@ -20,10 +60,11 @@ function buildPayload(input: ResolvedGenerationRequest) {
     throw new GenerationValidationError("Voice clone requires exactly one reference recording");
   }
   const { source } = block;
+  const options = cloneOptions(input, block);
   if (source.type === "base64") {
     const data = source.data.trim();
     if (!data) throw new GenerationValidationError("Voice clone requires non-empty audio data");
-    return { model, type: "clone", audio: { data } };
+    return { model, type: "clone", audio: { data }, ...options };
   }
   let url: URL;
   try {
@@ -34,7 +75,7 @@ function buildPayload(input: ResolvedGenerationRequest) {
   } catch {
     throw new GenerationValidationError("Voice clone requires an HTTP(S) audio URL without embedded credentials");
   }
-  return { model, type: "clone", audio: { url: url.href } };
+  return { model, type: "clone", audio: { url: url.href }, ...options };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
