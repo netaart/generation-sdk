@@ -61,7 +61,10 @@ jobs:
           node --input-type=module -e "
             import { createGenerationClient } from '@neta-art/generation';
             import { listBuiltinGenerationModels } from '@neta-art/generation/models';
+            import { parseGenerationModelDeclaration } from '@neta-art/generation/validation';
+            import { defineGenerationPlugin } from '@neta-art/generation/plugin';
             if (!createGenerationClient().listModels().length || !listBuiltinGenerationModels().length) process.exit(1);
+            if (typeof parseGenerationModelDeclaration !== 'function' || typeof defineGenerationPlugin !== 'function') process.exit(1);
           "
           ./node_modules/.bin/neta-generation models list > /dev/null
 

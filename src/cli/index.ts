@@ -2,16 +2,20 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { listBuiltinGenerationModels } from "../builtins.js";
-import { createGenerationClient } from "../client.js";
-import { stringifyGenerationModelDeclaration } from "../config.js";
+import { createGenerationClientWithPlugins } from "../client.js";
+import {
+  readGenerationModelDeclarationsFromDirectory,
+  readGenerationModelDeclarationsFromFiles,
+  stringifyGenerationModelDeclaration,
+} from "../config.js";
 import { exportBuiltinModelConfig, exportBuiltinModelConfigs } from "../export-config.js";
-import type { GenerationContentBlock } from "../types.js";
+import type { GenerationContentBlock, GenerationModelDeclaration } from "../types.js";
 
 function usage(): never {
   console.log(`neta-generation
 
 Usage:
-  neta-generation generate <model> --prompt <text> [--param key=value] [--image-url <url>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
+  neta-generation generate <model> --prompt <text> [--param key=value] [--image-url <url>] [--video-url <url>] [--audio-url <url>] [--models-dir <dir>] [--model-file <file>] [--plugin <module>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
   neta-generation models list
   neta-generation models export <model> --out <file>
   neta-generation models export-all --out <directory>
@@ -95,16 +99,36 @@ async function main() {
     const model = args[1];
     const prompt = readOption(args, "--prompt");
     const apiKey = process.env.NETA_ROUTER_API_KEY;
-    if (!model || !prompt || !apiKey) usage();
+    if (!model || !apiKey) usage();
 
     const outputDirectory = readOption(args, "--out");
     const content: GenerationContentBlock[] = [
-      { type: "text", text: prompt },
+      ...(prompt !== null ? [{ type: "text" as const, text: prompt }] : []),
       ...readOptions(args, "--image-url").map((url) => ({
         type: "image" as const,
         source: { type: "url" as const, url },
       })),
+      ...readOptions(args, "--video-url").map((url) => ({
+        type: "video" as const,
+        source: { type: "url" as const, url },
+      })),
+      ...readOptions(args, "--audio-url").map((url) => ({
+        type: "audio" as const,
+        source: { type: "url" as const, url },
+      })),
     ];
+    if (content.length === 0) usage();
+
+    const customModels: GenerationModelDeclaration[] = [];
+    for (const dir of readOptions(args, "--models-dir")) {
+      customModels.push(...(await readGenerationModelDeclarationsFromDirectory(dir)));
+    }
+    const modelFiles = readOptions(args, "--model-file");
+    if (modelFiles.length > 0) {
+      customModels.push(...(await readGenerationModelDeclarationsFromFiles(modelFiles)));
+    }
+    const pluginSpecs = readOptions(args, "--plugin");
+
     const parameters = Object.fromEntries(readOptions(args, "--param").map(parseParameter));
     const baseUrl = readOption(args, "--base-url");
     const debug = hasFlag(args, "--debug")
@@ -114,8 +138,9 @@ async function main() {
           includeResponseBody: !hasFlag(args, "--no-debug-response-body"),
         }
       : undefined;
-    const client = createGenerationClient({
+    const client = await createGenerationClientWithPlugins(pluginSpecs, {
       apiKey,
+      ...(customModels.length > 0 ? { models: customModels, includeBuiltinModels: true } : {}),
       ...(baseUrl ? { baseUrl } : {}),
       ...(debug ? { debug } : {}),
     });

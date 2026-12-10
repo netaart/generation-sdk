@@ -66,6 +66,16 @@ meta:
       type: string
       optional: true
       description: Image URL or data URL of the mask that marks the area to redraw. Requires a reference image, and the mask must match the reference image in format and size and carry an alpha channel.
+rules:
+  - when:
+      field: parameters.background
+      equals: transparent
+    forbid:
+      field: parameters.output_format
+      equals: jpeg
+    defaults:
+      parameters.output_format: png
+    message: Transparent background requires output_format png or webp
 examples:
   - title: Basic image
     request:

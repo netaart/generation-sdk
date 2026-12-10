@@ -1,4 +1,5 @@
 import { GenerationUnsupportedAdapterError } from "../errors.js";
+import { httpPollAdapter, httpRequestAdapter } from "../protocol/http-drivers.js";
 import type { GenerationAdapter } from "../types.js";
 import { arkVideoGenerationsAdapter } from "./ark-video-generations.js";
 import { audioGenerationsAdapter } from "./audio-generations.js";
@@ -17,6 +18,8 @@ import { sunoTasksAdapter } from "./suno-tasks.js";
 import { videoUpscaleNativeAdapter } from "./video-upscale-native.js";
 
 export const builtinGenerationAdapters: Record<string, GenerationAdapter> = {
+  "http.request": httpRequestAdapter,
+  "http.poll": httpPollAdapter,
   "ark.videoGenerations": arkVideoGenerationsAdapter,
   "newapi.audioGenerations": audioGenerationsAdapter,
   "newapi.audioTranscription": audioTranscriptionAdapter,
@@ -54,6 +57,8 @@ export * from "./ark-video-generations.js";
 export * from "./audio-generations.js";
 export * from "./audio-speech.js";
 export * from "./audio-transcription.js";
+export * from "./audio-voice-clone.js";
+export * from "./audio-voice-management.js";
 export * from "./gemini-generate-content.js";
 export * from "./happywan-video-generations.js";
 export * from "./kling-video-generations.js";
@@ -63,3 +68,4 @@ export * from "./openai-image-edits.js";
 export * from "./openai-images.js";
 export * from "./suno-tasks.js";
 export * from "./video-upscale-native.js";
+export { httpPollAdapter, httpRequestAdapter };

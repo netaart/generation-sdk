@@ -84,13 +84,20 @@ function validateAudioRole(model: string, block: AudioBlock, roles: ReadonlySet<
   }
 }
 
+function declaredMetaKeys(input: ResolvedGenerationRequest, defaults: string[] = []): ReadonlySet<string> {
+  const keys = Object.keys(input.declaration.meta?.fields ?? {});
+  return new Set([...defaults, ...keys]);
+}
+
 function validateQwen(input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]): void {
   if (audio.length > 1) {
     throw new GenerationValidationError(`${input.declaration.model} supports at most one reference audio`);
   }
-  const requestMetaKeys = new Set(["voice_prompt"]);
-  validateMetaKeys("request.metadata", input.request.metadata, requestMetaKeys);
-  validateMetaKeys("request.meta", input.request.meta, requestMetaKeys);
+  const requestMetaKeys = declaredMetaKeys(input, ["voice_prompt"]);
+  if (input.declaration.meta?.allowUnknown !== true) {
+    validateMetaKeys("request.metadata", input.request.metadata, requestMetaKeys);
+    validateMetaKeys("request.meta", input.request.meta, requestMetaKeys);
+  }
   validateMetaKeys("text content meta", text.meta, new Set());
   for (const block of audio) {
     validateMetaKeys("audio content meta", block.meta, new Set(["role"]));
@@ -110,20 +117,24 @@ function validateQwen(input: ResolvedGenerationRequest, text: TextBlock, audio: 
 }
 
 function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio: AudioBlock[]): void {
+  const audioSpec = input.declaration.content.input.find((s) => s.type === "audio");
+  const maxRefs =
+    audioSpec?.roleSpecs?.reference_audio?.max ?? audioSpec?.roleCounts?.reference_audio?.max ?? SCENE3_MAX_REFERENCES;
+  const maxHistory = audioSpec?.roleSpecs?.history?.max ?? audioSpec?.roleCounts?.history?.max ?? SCENE3_MAX_HISTORY;
+
   const references = audio.filter((block) => !isHistoryBlock(block));
-  if (references.length > SCENE3_MAX_REFERENCES) {
-    throw new GenerationValidationError(
-      `${input.declaration.model} supports at most ${SCENE3_MAX_REFERENCES} reference audios`,
-    );
+  if (references.length > maxRefs) {
+    throw new GenerationValidationError(`${input.declaration.model} supports at most ${maxRefs} reference audios`);
   }
   const history = audio.filter((block) => isHistoryBlock(block));
-  if (history.length > SCENE3_MAX_HISTORY) {
-    throw new GenerationValidationError(
-      `${input.declaration.model} supports at most ${SCENE3_MAX_HISTORY} history turn`,
-    );
+  if (history.length > maxHistory) {
+    throw new GenerationValidationError(`${input.declaration.model} supports at most ${maxHistory} history turn`);
   }
-  validateMetaKeys("request.metadata", input.request.metadata, new Set());
-  validateMetaKeys("request.meta", input.request.meta, new Set());
+  const allowedMeta = declaredMetaKeys(input);
+  if (input.declaration.meta?.allowUnknown !== true) {
+    validateMetaKeys("request.metadata", input.request.metadata, allowedMeta);
+    validateMetaKeys("request.meta", input.request.meta, allowedMeta);
+  }
   validateMetaKeys("text content meta", text.meta, new Set());
   for (const [index, block] of audio.entries()) {
     validateMetaKeys("audio content meta", block.meta, new Set(["text", "role"]));
@@ -139,8 +150,11 @@ function validateScene3(input: ResolvedGenerationRequest, text: TextBlock, audio
 }
 
 function validateStandardSpeech(input: ResolvedGenerationRequest, text: TextBlock): void {
-  validateMetaKeys("request.metadata", input.request.metadata, NO_META_KEYS);
-  validateMetaKeys("request.meta", input.request.meta, NO_META_KEYS);
+  const allowedMeta = declaredMetaKeys(input);
+  if (input.declaration.meta?.allowUnknown !== true) {
+    validateMetaKeys("request.metadata", input.request.metadata, allowedMeta);
+    validateMetaKeys("request.meta", input.request.meta, allowedMeta);
+  }
   validateMetaKeys("text content meta", text.meta, NO_META_KEYS);
   const voice = input.parameters.voice;
   if (voice !== undefined && (typeof voice !== "string" || !voice.trim())) {

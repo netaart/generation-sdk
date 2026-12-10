@@ -141,7 +141,14 @@ export async function geminiGenerateContentAdapter(input: GenerationAdapterInput
       .map((block) => imageBlockToGeminiPart(input, block)),
   );
 
-  const generationConfig: Record<string, unknown> = { responseModalities: ["IMAGE"] };
+  const generationConfig: Record<string, unknown> = {
+    responseModalities: ["IMAGE"],
+    ...(typeof input.declaration.adapter.generationConfig === "object" &&
+    input.declaration.adapter.generationConfig !== null &&
+    !Array.isArray(input.declaration.adapter.generationConfig)
+      ? (input.declaration.adapter.generationConfig as Record<string, unknown>)
+      : {}),
+  };
   const aspectRatio = input.parameters.aspect_ratio;
   const imageSize = input.parameters.image_size;
   if (typeof aspectRatio === "string" || typeof imageSize === "string") {
@@ -149,6 +156,15 @@ export async function geminiGenerateContentAdapter(input: GenerationAdapterInput
     if (typeof aspectRatio === "string") image.aspectRatio = aspectRatio;
     if (typeof imageSize === "string") image.imageSize = imageSize;
     generationConfig.imageConfig = image;
+  }
+  const paramMap = input.declaration.adapter.parameterMap;
+  if (paramMap && typeof paramMap === "object" && !Array.isArray(paramMap)) {
+    for (const [paramKey, targetKey] of Object.entries(paramMap as Record<string, unknown>)) {
+      const val = input.parameters[paramKey];
+      if (val !== undefined && typeof targetKey === "string" && targetKey) {
+        generationConfig[targetKey] = val;
+      }
+    }
   }
 
   const payload = {

@@ -147,7 +147,11 @@ async function buildPayload(input: GenerationAdapterInput, operation: string): P
   const config = OPERATION_PATHS[operation];
 
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
-  const descriptionMode = operation === "music" && input.declaration.model === "suno_music_chirp_fenix";
+  const descriptionMode =
+    operation === "music" &&
+    (typeof input.declaration.adapter.descriptionMode === "boolean"
+      ? input.declaration.adapter.descriptionMode
+      : input.declaration.model === "suno_music_chirp_fenix");
   if (descriptionMode && prompt && payload.gpt_description_prompt === undefined) {
     payload.gpt_description_prompt = prompt;
   }

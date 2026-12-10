@@ -1,6 +1,6 @@
 {
   "name": "@neta-art/generation",
-  "version": "0.2.24",
+  "version": "1.0.0",
   "description": "A lightweight multimodal generation SDK with built-in model presets and adapter-based provider calls.",
   "keywords": [
     "ai",
@@ -34,6 +34,14 @@
     "./models": {
       "types": "./dist/builtins.d.ts",
       "import": "./dist/builtins.js"
+    },
+    "./validation": {
+      "types": "./dist/validation-entry.d.ts",
+      "import": "./dist/validation-entry.js"
+    },
+    "./plugin": {
+      "types": "./dist/plugin.d.ts",
+      "import": "./dist/plugin.js"
     }
   },
   "bin": {

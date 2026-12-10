@@ -46,6 +46,16 @@ content:
         - reference_audio
       roleRequired: true
       description: Optional public URL reference audio. Use meta.role reference_audio. Audio cannot be the only media input; include at least one image or video.
+rules:
+  - when:
+      contentCount:
+        type: audio
+        min: 1
+    require:
+      contentCount:
+        type: [image, video]
+        min: 1
+    message: Seedance audio input requires at least one image or video
 parameters:
   duration:
     type: integer

@@ -1105,15 +1105,27 @@ The content block `type` selects the media kind (`image`, `video`, `audio`, or `
 
 Built-in adapters:
 
+- `http.request` (declarative YAML synchronous HTTP JSON/multipart/binary driver)
+- `http.poll` (declarative YAML asynchronous submit + task-polling driver)
 - `openai.images`
 - `openai.imageEdits`
 - `openai.audioSpeech`
 - `gemini.generateContent`
 - `ark.videoGenerations`
 - `kling.videoGenerations`
+- `minimax.h3VideoGenerations`
+- `newapi.happywanVideo`
+- `video.upscaleNative`
 - `suno.tasks`
 - `meshy.tasks`
 - `newapi.audioGenerations`
+- `newapi.audioTranscription`
+- `newapi.audioVoiceClone`
+- `newapi.audioVoiceManagement`
+
+`http.request` and `http.poll` let you onboard new image, video, audio, TTS, and utility models purely through YAML without releasing new SDK code. Request templates support `$model`, `$upstreamModel`, `$prompt`, `$parameters`, `$meta`, `$media` (including `$media.first.url`, `$media.role.<role>.0.url`, and `$mapMedia`), `$when`, `$coalesce`, `$concat`, and `$spread`; `output` extractors support nested `forEach`, candidate paths, URL/base64/text/JSON extraction, and automatic binary response detection. Set `sdkOnly: true` on control parameters that should remain in `validate().parameters` without being forwarded to the upstream payload, and `retryable: false` on non-idempotent adapters.
+
+Declarations also support rich declarative validation: `roleSpecs` / `roleCounts`, `content.maxMedia`, `media.maxBytes`, string `minLength` / `maxLength` / `pattern`, numeric `ranges` and discrete `values`, and cross-field `rules` (`when`, `require`, `forbid`, `defaults`, `set`, `message`). Browser and edge bundles can import the standalone validation engine from `@neta-art/generation/validation` without pulling in provider SDKs or Node modules.
 
 `openai.audioSpeech` follows the OpenAI `/v1/audio/speech` request shape: `model`, `input`, and every parameter the
 declaration resolves (for the Inworld models: `voice`, `speed`, `response_format`, `instructions`). The built-in
@@ -1122,11 +1134,30 @@ declaration resolves (for the Inworld models: `voice`, `speed`, `response_format
 declaration; no adapter code is involved. A declaration without `dialect` that uses either built-in model name is still
 recognized for backward compatibility.
 
-You can register custom adapters:
+You can register custom adapters or reusable plugins (`@neta-art/generation/plugin`):
 
 ```ts
+import { createGenerationClient } from "@neta-art/generation";
+import { defineGenerationPlugin } from "@neta-art/generation/plugin";
+
+const acmePlugin = defineGenerationPlugin({
+  name: "acme",
+  presets: {
+    "acme.image": (_cfg, decl) => ({
+      type: "http.request",
+      request: {
+        method: "POST",
+        path: "/v1/acme/images",
+        body: { model: decl.model, prompt: "$prompt" },
+      },
+      output: [{ type: "image", url: "data.0.url" }],
+    }),
+  },
+});
+
 const client = createGenerationClient({
   apiKey,
+  plugins: [acmePlugin],
   adapters: {
     "custom.adapter": async (input) => {
       return [];

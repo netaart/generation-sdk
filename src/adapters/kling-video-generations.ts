@@ -12,15 +12,16 @@ const DEFAULT_MAX_WAIT_SEC = 900;
 
 type KlingImageMode = "none" | "single" | "omni" | "multi";
 
-const KLING_MODELS: Record<
-  string,
-  {
-    submitPath: string;
-    defaultModelName: string;
-    imageMode: KlingImageMode;
-    allowPromptlessOmni?: boolean;
-  }
-> = {
+type KlingAdapterConfig = {
+  submitPath: string;
+  pollPathPrefix?: string;
+  defaultModelName: string;
+  imageMode: KlingImageMode;
+  allowPromptlessOmni?: boolean;
+};
+
+// Legacy defaults for v1 declarations that omit explicit adapter fields in YAML.
+const LEGACY_KLING_MODELS: Record<string, KlingAdapterConfig> = {
   "kling-text-to-video": {
     submitPath: "/kling/v1/videos/text2video",
     defaultModelName: "kling-v3",
@@ -204,15 +205,41 @@ function buildMultiImageList(images: ResolvedImage[]): MultiImageReference[] {
   return images.map((image) => ({ image: image.url }));
 }
 
-function resolveKlingModel(input: GenerationAdapterInput) {
-  const model = KLING_MODELS[input.declaration.model];
-  if (!model) throw new GenerationValidationError(`Unsupported Kling generation model: ${input.declaration.model}`);
-  return model;
+function isKlingImageMode(value: unknown): value is KlingImageMode {
+  return value === "none" || value === "single" || value === "omni" || value === "multi";
+}
+
+function resolveKlingModel(input: GenerationAdapterInput): KlingAdapterConfig {
+  const adapter = input.declaration.adapter;
+  const legacy = LEGACY_KLING_MODELS[input.declaration.model];
+  const submitPath = asString(adapter.submitPath) ?? legacy?.submitPath;
+  const defaultModelName =
+    asString(adapter.upstreamModel) ??
+    asString(adapter.modelName) ??
+    legacy?.defaultModelName ??
+    input.declaration.model;
+  const imageMode = isKlingImageMode(adapter.imageMode)
+    ? adapter.imageMode
+    : (legacy?.imageMode ?? (input.declaration.content.input.some((s) => s.type === "image") ? "single" : "none"));
+  const allowPromptlessOmni =
+    typeof adapter.allowPromptless === "boolean" ? adapter.allowPromptless : (legacy?.allowPromptlessOmni ?? false);
+  const pollPathPrefix = asString(adapter.pollPathPrefix);
+
+  if (!submitPath) {
+    throw new GenerationValidationError(`Unsupported Kling generation model: ${input.declaration.model}`);
+  }
+  return {
+    submitPath,
+    ...(pollPathPrefix ? { pollPathPrefix } : {}),
+    defaultModelName,
+    imageMode,
+    allowPromptlessOmni,
+  };
 }
 
 function buildPayload(
   input: GenerationAdapterInput,
-  model: (typeof KLING_MODELS)[string],
+  model: KlingAdapterConfig,
   prompt: string,
   images: ResolvedImage[],
 ): Record<string, unknown> {
@@ -246,6 +273,27 @@ function buildPayload(
     payload.image_list = buildMultiImageList(images);
   }
   if (payload.seed === undefined && input.parameters.seed !== undefined) payload.seed = input.parameters.seed;
+
+  for (const [key, val] of Object.entries(input.parameters)) {
+    if (
+      val !== undefined &&
+      ![
+        "duration",
+        "mode",
+        "cfg_scale",
+        "aspect_ratio",
+        "negative_prompt",
+        "sound",
+        "seed",
+        "poll_interval",
+        "max_wait",
+        "operation",
+      ].includes(key) &&
+      payload[key] === undefined
+    ) {
+      payload[key] = val;
+    }
+  }
 
   return payload;
 }
@@ -349,9 +397,10 @@ export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput
   const taskId = extractTaskId(task);
   const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
   const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
+  const pollPrefix = model.pollPathPrefix ?? model.submitPath;
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
-    const rawStatus = (await requestJson(input, `${model.submitPath}/${encodeURIComponent(taskId)}`, {
+    const rawStatus = (await requestJson(input, `${pollPrefix}/${encodeURIComponent(taskId)}`, {
       method: "GET",
     })) as TaskStatusResponse;
     const status = extractStatus(rawStatus);
