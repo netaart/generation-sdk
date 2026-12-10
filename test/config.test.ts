@@ -66,6 +66,7 @@ describe("config", () => {
         "gemini-3.1-flash-lite-image",
         "gpt-image-2",
         "krea2",
+        "nano-banana-3",
         "noobxl-i2i-ipa-onediff",
         "noobxl-t2i-onediff",
         "qwen-image-edit",
@@ -391,6 +392,7 @@ describe("config", () => {
       "kling-image-to-video",
       "kling-multi-image-to-video",
       "kling-omni-video",
+      "nano-banana-3",
       "noobxl-i2i-ipa-onediff",
       "suno_image_to_song_chirp_v5",
       "suno_upload_audio",
@@ -483,6 +485,47 @@ describe("config", () => {
         parameters: { image_size: "2K" },
       }),
     ).toThrow("Unknown parameter: image_size");
+  });
+
+  it("accepts only Nano Banana 3's supported output resolutions", () => {
+    const client = createGenerationClient({ apiKey: "test" });
+    const model = client.getModel("nano-banana-3");
+    const imageSize = model?.parameters?.image_size;
+    const aspectRatio = model?.parameters?.aspect_ratio;
+    if (!imageSize || imageSize.type !== "string") throw new Error("Nano Banana 3 image_size parameter is unavailable");
+    if (!aspectRatio || aspectRatio.type !== "string")
+      throw new Error("Nano Banana 3 aspect_ratio parameter is unavailable");
+
+    expect(model?.title).toBe("Nano Banana 3");
+    expect(imageSize).toMatchObject({ default: "2K", enum: ["1K", "2K", "4K"] });
+    expect(aspectRatio.enum).toEqual([
+      "1:1",
+      "16:9",
+      "4:3",
+      "3:2",
+      "3:4",
+      "2:3",
+      "9:16",
+      "5:4",
+      "4:5",
+      "21:9",
+      "1:4",
+      "4:1",
+      "1:8",
+      "8:1",
+    ]);
+
+    const request = (value: string) => ({
+      model: "nano-banana-3",
+      content: [{ type: "text" as const, text: "a product photo" }],
+      parameters: { image_size: value },
+    });
+    for (const value of ["1K", "2K", "4K"]) {
+      expect(client.validate(request(value)).parameters.image_size).toBe(value);
+    }
+    for (const value of ["512", "8K"]) {
+      expect(() => client.validate(request(value))).toThrow();
+    }
   });
 
   it("uses ratio as the only Seedance aspect-ratio parameter", () => {

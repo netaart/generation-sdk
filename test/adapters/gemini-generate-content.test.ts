@@ -96,6 +96,77 @@ describe("gemini.generateContent adapter", () => {
     expect(output[0]).toEqual({ type: "image", source: { type: "base64", mediaType: "image/png", data: "abc" } });
   });
 
+  it("builds Nano Banana 3 requests with Gemini image settings", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: "abc" } }] } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const client = createGenerationClient({ apiKey: "key", fetch: fetchMock as typeof fetch });
+    await client.generate({
+      model: "nano-banana-3",
+      content: [{ type: "text", text: "separate the scene into layers" }],
+      parameters: { image_size: "4K", aspect_ratio: "21:9" },
+    });
+
+    expect(calls[0]?.url).toBe("https://router.neta.art/v1beta/models/nano-banana-3:generateContent");
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({
+      contents: [{ parts: [{ text: "separate the scene into layers" }] }],
+      generationConfig: {
+        responseModalities: ["IMAGE"],
+        imageConfig: { aspectRatio: "21:9", imageSize: "4K" },
+      },
+    });
+  });
+
+  it("returns every inlineData and fileData image part in provider order without role or index", async () => {
+    const fetchMock = async () =>
+      new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { inlineData: { mimeType: "image/png", data: "inline-1" } },
+                  { fileData: { mimeType: "image/png", fileUri: "https://example.com/file-1.png" } },
+                  { inlineData: { mimeType: "image/png", data: "inline-2" } },
+                  { fileData: { mimeType: "image/png", fileUri: "https://example.com/file-2.png" } },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+
+    const client = createGenerationClient({ apiKey: "key", fetch: fetchMock as typeof fetch });
+    const output = await client.generate({
+      model: "nano-banana-3",
+      content: [{ type: "text", text: "return the image layers" }],
+    });
+
+    expect(output).toEqual([
+      { type: "image", source: { type: "base64", mediaType: "image/png", data: "inline-1" } },
+      {
+        type: "image",
+        source: { type: "url", url: "https://example.com/file-1.png" },
+        meta: { mediaType: "image/png" },
+      },
+      { type: "image", source: { type: "base64", mediaType: "image/png", data: "inline-2" } },
+      {
+        type: "image",
+        source: { type: "url", url: "https://example.com/file-2.png" },
+        meta: { mediaType: "image/png" },
+      },
+    ]);
+  });
+
   it("omits imageSize for fixed-1K Gemini Lite requests", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {

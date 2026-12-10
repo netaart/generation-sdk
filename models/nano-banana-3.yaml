@@ -1,0 +1,61 @@
+schema: neta.generation.model.v1
+model: nano-banana-3
+title: Nano Banana 3
+category: image
+description: Image generation with 1K, 2K, or 4K output; 8K is not supported. Prompts can request layer separation to return multiple images, and transparent backgrounds are available only with PNG output.
+adapter:
+  type: gemini.generateContent
+content:
+  input:
+    - type: text
+      required: true
+      min: 1
+      max: 16
+      merge: newline
+      description: Prompt text.
+    - type: image
+      required: false
+      max: 14
+      sources:
+        - url
+      description: Optional reference images.
+parameters:
+  aspect_ratio:
+    type: string
+    optional: true
+    default: "1:1"
+    enum:
+      - "1:1"
+      - "16:9"
+      - "4:3"
+      - "3:2"
+      - "3:4"
+      - "2:3"
+      - "9:16"
+      - "5:4"
+      - "4:5"
+      - "21:9"
+      - "1:4"
+      - "4:1"
+      - "1:8"
+      - "8:1"
+    description: Output aspect ratio.
+  image_size:
+    type: string
+    optional: true
+    default: 2K
+    enum:
+      - 1K
+      - 2K
+      - 4K
+    description: Output image resolution.
+examples:
+  - title: Basic image
+    request:
+      model: nano-banana-3
+      content:
+        - type: text
+          text: a vibrant infographic explaining photosynthesis with clear readable labels
+      parameters:
+        aspect_ratio: "16:9"
+        image_size: 1K
