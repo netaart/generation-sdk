@@ -73,6 +73,11 @@ export type GenerationNumericRangeSpec = {
   max?: number;
 };
 
+/**
+ * validate() checks maxBytes by computing the byte size from inline base64 text and formats from its declared mediaType.
+ * width, height, pixels, aspectRatio, fps, duration and totalDuration describe catalog and provider constraints,
+ * as do the size and format of remote media. Validation neither downloads URLs nor decodes media streams.
+ */
 export type GenerationMediaConstraintSpec = {
   formats?: string[];
   maxBytes?: number;
@@ -395,6 +400,7 @@ export type GenerationHttpPollSpec = {
   headers?: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
+  response?: GenerationHttpResponseCheckSpec;
   intervalSec?: number | { param: string; default: number };
   maxWaitSec?: number | null | { param: string; default: number };
   transientErrors?: {

@@ -202,7 +202,17 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
       throw new GenerationConfigError(`Model ${request.model} requires ${entryPoint} with state and questions`);
     }
     const resolved = validateGenerationRequest(rawDeclaration, request, { validators: pluginRegistry.validators });
-    tryGetGenerationAdapter(resolved.declaration.adapter.type, resolvedAdapters)?.validate?.(resolved);
+    const res = tryGetGenerationAdapter(resolved.declaration.adapter.type, resolvedAdapters)?.validate?.(
+      resolved,
+    ) as unknown;
+    if (
+      res !== null &&
+      (typeof res === "object" || typeof res === "function") &&
+      typeof (res as { then?: unknown }).then === "function"
+    ) {
+      void (res as Promise<unknown>).catch(() => undefined);
+      throw new GenerationConfigError(`Adapter ${resolved.declaration.adapter.type} validate() must be synchronous`);
+    }
     return { ...resolved, request: cloneJson(request) };
   }
 

@@ -10,12 +10,15 @@ import {
 } from "../config.js";
 import { exportBuiltinModelConfig, exportBuiltinModelConfigs } from "../export-config.js";
 import type { GenerationContentBlock, GenerationModelDeclaration } from "../types.js";
+import { addUniqueRequiredMediaRoles, createCliMediaBlock } from "./media-content.js";
+import { writeOutputFiles } from "./output-files.js";
+import { resolvePluginSpecifier } from "./plugin-specifier.js";
 
 function usage(): never {
   console.log(`neta-generation
 
 Usage:
-  neta-generation generate <model> --prompt <text> [--param key=value] [--image-url <url>] [--video-url <url>] [--audio-url <url>] [--models-dir <dir>] [--model-file <file>] [--plugin <module>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
+  neta-generation generate <model> [--prompt <text>] [--param key=value] [--image-url [role=]<url>] [--video-url [role=]<url>] [--audio-url [role=]<url>] [--models-dir <dir>] [--model-file <file>] [--plugin <module>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
   neta-generation models list
   neta-generation models export <model> --out <file>
   neta-generation models export-all --out <directory>
@@ -74,25 +77,6 @@ function outputSummary(block: GenerationContentBlock): unknown {
   };
 }
 
-async function writeOutputFiles(directory: string, output: GenerationContentBlock[]): Promise<void> {
-  await mkdir(directory, { recursive: true });
-  await Promise.all(
-    output.map(async (block, index) => {
-      if (
-        (block.type !== "image" && block.type !== "video" && block.type !== "audio") ||
-        block.source.type !== "base64"
-      ) {
-        return;
-      }
-      const extension = block.source.mediaType.split("/")[1]?.split("+")[0] || block.type;
-      await writeFile(
-        join(directory, `${String(index + 1).padStart(2, "0")}.${extension}`),
-        Buffer.from(block.source.data, "base64"),
-      );
-    }),
-  );
-}
-
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === "generate") {
@@ -104,20 +88,10 @@ async function main() {
     const outputDirectory = readOption(args, "--out");
     const content: GenerationContentBlock[] = [
       ...(prompt !== null ? [{ type: "text" as const, text: prompt }] : []),
-      ...readOptions(args, "--image-url").map((url) => ({
-        type: "image" as const,
-        source: { type: "url" as const, url },
-      })),
-      ...readOptions(args, "--video-url").map((url) => ({
-        type: "video" as const,
-        source: { type: "url" as const, url },
-      })),
-      ...readOptions(args, "--audio-url").map((url) => ({
-        type: "audio" as const,
-        source: { type: "url" as const, url },
-      })),
+      ...readOptions(args, "--image-url").map((value) => createCliMediaBlock("image", value)),
+      ...readOptions(args, "--video-url").map((value) => createCliMediaBlock("video", value)),
+      ...readOptions(args, "--audio-url").map((value) => createCliMediaBlock("audio", value)),
     ];
-    if (content.length === 0) usage();
 
     const customModels: GenerationModelDeclaration[] = [];
     for (const dir of readOptions(args, "--models-dir")) {
@@ -127,7 +101,7 @@ async function main() {
     if (modelFiles.length > 0) {
       customModels.push(...(await readGenerationModelDeclarationsFromFiles(modelFiles)));
     }
-    const pluginSpecs = readOptions(args, "--plugin");
+    const pluginSpecs = readOptions(args, "--plugin").map(resolvePluginSpecifier);
 
     const parameters = Object.fromEntries(readOptions(args, "--param").map(parseParameter));
     const baseUrl = readOption(args, "--base-url");
@@ -144,7 +118,8 @@ async function main() {
       ...(baseUrl ? { baseUrl } : {}),
       ...(debug ? { debug } : {}),
     });
-    const output = await client.generate({ model, content, parameters });
+    const contentWithRoles = addUniqueRequiredMediaRoles(client.getModel(model), parameters, content);
+    const output = await client.generate({ model, content: contentWithRoles, parameters });
     if (outputDirectory) await writeOutputFiles(outputDirectory, output);
     console.log(JSON.stringify(output.map(outputSummary), null, 2));
     return;

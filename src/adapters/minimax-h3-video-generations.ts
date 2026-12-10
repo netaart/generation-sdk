@@ -287,13 +287,14 @@ export async function buildH3CreatePayload(input: ResolvedGenerationRequest, res
   const mode = classifyMedia(inputMedia, input.declaration);
   const media = await resolveMedia(resolveSource, inputMedia);
   const enabled = input.meta.context_ir_enabled;
+  const specs = input.declaration.parameters;
   return {
     model: input.declaration.model,
     content: buildContent(prompt, media),
-    resolution: resolveResolution(input.parameters.resolution),
-    duration: resolveDuration(input.parameters.duration),
-    ratio: resolveRatio(input.parameters.ratio, mode),
-    aigc_watermark: asBoolean(input.parameters.aigc_watermark, false),
+    ...(specs?.resolution?.sdkOnly ? {} : { resolution: resolveResolution(input.parameters.resolution) }),
+    ...(specs?.duration?.sdkOnly ? {} : { duration: resolveDuration(input.parameters.duration) }),
+    ...(specs?.ratio?.sdkOnly ? {} : { ratio: resolveRatio(input.parameters.ratio, mode) }),
+    ...(specs?.aigc_watermark?.sdkOnly ? {} : { aigc_watermark: asBoolean(input.parameters.aigc_watermark, false) }),
     ...(enabled === undefined ? {} : { metadata: { context_ir_enabled: enabled } }),
   };
 }

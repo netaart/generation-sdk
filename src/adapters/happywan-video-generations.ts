@@ -8,7 +8,7 @@ import type {
   GenerationSourceResolver,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject, getBlockMeta } from "../utils.js";
+import { compactObject, getBlockMeta, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 const REQUEST_TIMEOUT_MS = 3_660_000;
@@ -158,13 +158,18 @@ export async function buildHappywanVideoPayload(
     model: input.declaration.model,
     ...(prompt ? { prompt } : {}),
     content: buildContent(media),
-    resolution,
-    ratio,
-    duration,
-    audio: input.parameters.audio,
+    ...providerParameters(input, {
+      resolution,
+      ratio,
+      duration,
+      audio: input.parameters.audio,
+      return_last_frame: input.parameters.return_last_frame,
+    }),
     watermark: false,
-    return_last_frame: input.parameters.return_last_frame,
-    metadata: { reference_task_type: taskType, output_format: outputFormat },
+    metadata: {
+      reference_task_type: input.declaration.parameters?.task_type?.sdkOnly ? undefined : taskType,
+      ...providerParameters(input, { output_format: outputFormat }),
+    },
   };
   return payload;
 }

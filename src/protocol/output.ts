@@ -8,20 +8,19 @@ function candidateList(spec: string | string[] | undefined): string[] {
   return Array.isArray(spec) ? spec : [spec];
 }
 
+function readCandidate(entry: string, scope: ProtocolScope): unknown {
+  if (entry.startsWith("$")) return evaluateTemplate(entry, scope);
+  if (entry.startsWith("root.")) return readPath(scope.response, entry.slice(5));
+  if (scope.item !== undefined) {
+    const value = readPath(scope.item, entry);
+    if (value !== undefined) return value;
+  }
+  return readPath(scope.response, entry);
+}
+
 export function resolveCandidateValue(candidates: string | string[] | undefined, scope: ProtocolScope): unknown {
   for (const entry of candidateList(candidates)) {
-    let val: unknown;
-    if (entry.startsWith("$")) {
-      val = evaluateTemplate(entry, scope);
-    } else if (entry.startsWith("root.")) {
-      val = readPath(scope.response, entry.slice(5));
-    } else {
-      const target = scope.item !== undefined ? scope.item : scope.response;
-      val = readPath(target, entry);
-      if (val === undefined && scope.item !== undefined) {
-        val = readPath(scope.response, entry);
-      }
-    }
+    const val = readCandidate(entry, scope);
     if (val !== undefined && val !== null && (typeof val !== "string" || val.trim().length > 0)) {
       return val;
     }
@@ -34,9 +33,11 @@ export function resolveCandidateString(
   scope: ProtocolScope,
   trim = true,
 ): string | undefined {
-  const val = resolveCandidateValue(candidates, scope);
-  if (typeof val === "string") return trim ? val.trim() : val;
-  if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  for (const entry of candidateList(candidates)) {
+    const val = readCandidate(entry, scope);
+    if (typeof val === "string" && val.trim()) return trim ? val.trim() : val;
+    if (typeof val === "number" && Number.isFinite(val)) return String(val);
+  }
   return undefined;
 }
 
@@ -125,11 +126,17 @@ function extractSingleSpec(
       const jsonVal = resolveCandidateValue(spec.json, scope);
       if (jsonVal !== undefined) text = JSON.stringify(jsonVal);
     } else if (spec.text !== undefined) {
-      const val = resolveCandidateValue(spec.text, scope);
-      if (typeof val === "string") {
-        text = spec.trimCheck === false ? val : val.trim() ? val : undefined;
-      } else if (typeof val === "number" || typeof val === "boolean") {
-        text = String(val);
+      for (const candidate of candidateList(spec.text)) {
+        const val = readCandidate(candidate, scope);
+        if (typeof val === "string") {
+          if (spec.trimCheck === false || val.trim().length > 0) {
+            text = val;
+            break;
+          }
+        } else if (typeof val === "number" || typeof val === "boolean") {
+          text = String(val);
+          break;
+        }
       }
     }
     if (text === undefined) {

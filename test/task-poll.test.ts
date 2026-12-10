@@ -32,4 +32,26 @@ describe("taskPollTicks", () => {
 
     expect(ticks).toBe(3);
   });
+
+  it("waits only for the remaining time before the maximum wait", async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    let ticks = 0;
+    let finishedAt: number | undefined;
+    const consume = (async () => {
+      try {
+        for await (const _ of taskPollTicks(25, 10)) {
+          ticks += 1;
+        }
+      } finally {
+        finishedAt = Date.now() - startedAt;
+      }
+    })();
+
+    await vi.advanceTimersByTimeAsync(35);
+    await consume;
+
+    expect(ticks).toBe(3);
+    expect(finishedAt).toBe(25);
+  });
 });

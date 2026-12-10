@@ -7,6 +7,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
+import { providerParameters } from "../utils.js";
 
 const FORMATS = new Set(["wav", "mp3", "ogg", "raw"]);
 
@@ -46,21 +47,22 @@ export function buildAudioTranscriptionPayload(input: ResolvedGenerationRequest)
       `Specify audio_format as ${[...allowedFormats].join(", ")} when the URL has no supported extension`,
     );
   }
-  const language = input.parameters.language;
+  const parameters = providerParameters(input);
+  const language = parameters.language;
   if (language !== undefined && (typeof language !== "string" || language.trim().length === 0)) {
     throw new GenerationValidationError("language must be a non-empty Volcengine language code, for example zh-CN");
   }
   const extraParams: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(input.parameters)) {
+  for (const [key, val] of Object.entries(parameters)) {
     if (val !== undefined && !["audio_format", "language", "max_wait", "poll_interval", "operation"].includes(key)) {
-      if (!input.declaration.parameters?.[key]?.sdkOnly) extraParams[key] = val;
+      extraParams[key] = val;
     }
   }
   return {
     ...extraParams,
     model: input.declaration.model,
     audio_url: url.href,
-    audio_format: format,
+    ...(formatSpec?.sdkOnly ? {} : { audio_format: format }),
     ...(language !== undefined ? { language } : {}),
     response_format: "verbose_json",
   };

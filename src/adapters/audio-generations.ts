@@ -7,7 +7,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject } from "../utils.js";
+import { compactObject, providerParameters } from "../utils.js";
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const POLL_INTERVAL_SEC = 5;
@@ -149,10 +149,11 @@ function songBody(input: ResolvedGenerationRequest): Record<string, unknown> {
   // The server trims the lyrics and shifts the spans; send the caller's text so the spans keep their code points.
   const rawLyrics = texts.find((candidate) => candidate.meta?.role === "lyrics")?.text ?? "";
   const abc = pick("abc", false);
-  const { abc_mode, seed, cfg_scale, return_abc } = input.parameters;
-  const abcContinue = readAbcContinue(input.parameters.abc_continue, model);
-  const harmonyFollow = readHarmonyFollow(input.parameters.harmony, model);
-  const lyricSchedule = readLyricSchedule(input.parameters.lyric_schedule, [...rawLyrics].length, model);
+  const parameters = providerParameters(input);
+  const { abc_mode, seed, cfg_scale, return_abc } = parameters;
+  const abcContinue = readAbcContinue(parameters.abc_continue, model);
+  const harmonyFollow = readHarmonyFollow(parameters.harmony, model);
+  const lyricSchedule = readLyricSchedule(parameters.lyric_schedule, [...rawLyrics].length, model);
   if (abcContinue) {
     if (abc === undefined) {
       throw new GenerationValidationError(`abc_continue requires an abc text block for ${model}`);

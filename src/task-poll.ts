@@ -9,7 +9,14 @@ export async function* taskPollTicks(maxWaitMs: number | undefined, intervalMs: 
   const startedAt = Date.now();
   while (maxWaitMs === undefined || Date.now() - startedAt <= maxWaitMs) {
     yield;
-    if (maxWaitMs !== undefined && Date.now() - startedAt > maxWaitMs) return;
+    if (maxWaitMs !== undefined) {
+      const remainingMs = maxWaitMs - (Date.now() - startedAt);
+      if (remainingMs <= 0) return;
+      if (remainingMs < intervalMs) {
+        await sleep(remainingMs);
+        return;
+      }
+    }
     await sleep(intervalMs);
   }
 }

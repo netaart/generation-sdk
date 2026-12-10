@@ -158,6 +158,25 @@ export function fetchTextWithTimeout(
   });
 }
 
+export function fetchBodyWithTimeout(
+  fetchFn: typeof fetch,
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  responseFormat: "json" | "binary" | "auto",
+): Promise<{ response: Response; body: ArrayBuffer | string }> {
+  return withRequestTimeout(url, init, timeoutMs, async (signal) => {
+    const response = await fetchFn(url, { ...init, signal });
+    const contentType = response.headers.get("content-type") ?? "";
+    const binary =
+      response.ok &&
+      (responseFormat === "binary" ||
+        (responseFormat === "auto" &&
+          /^(?:(?:audio|image|video|model)\/|application\/octet-stream)/i.test(contentType)));
+    return { response, body: binary ? await response.arrayBuffer() : await response.text() };
+  });
+}
+
 export function joinUrl(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }

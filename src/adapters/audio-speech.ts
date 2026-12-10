@@ -6,6 +6,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
+import { providerParameters } from "../utils.js";
 
 const REQUEST_TIMEOUT_MS = 210_000;
 const SCENE3_MAX_REFERENCES = 16;
@@ -281,7 +282,7 @@ function speechDialect(input: ResolvedGenerationRequest): SpeechDialect {
 function buildPayload(input: ResolvedGenerationRequest): Record<string, unknown> {
   const text = textBlocks(input)[0];
   if (!text) throw new GenerationValidationError("Audio speech input was not validated");
-  return speechDialect(input).build(input, text, audioBlocks(input));
+  return speechDialect(input).build({ ...input, parameters: providerParameters(input) }, text, audioBlocks(input));
 }
 
 function parseJson(rawBody: string): unknown {

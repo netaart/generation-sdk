@@ -4,8 +4,13 @@ import type {
   GenerationRuleCondition,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject, getBlockMeta, providerMeta } from "../utils.js";
-import { evaluateRuleCondition, mergeTextBlocks, type RuleEvaluationContext } from "../validation.js";
+import { compactObject, filterSdkOnlyObjectProperties, getBlockMeta, providerMeta } from "../utils.js";
+import {
+  evaluateRuleCondition,
+  mergeTextBlocks,
+  type RuleEvaluationContext,
+  resolveContentBlockMeta,
+} from "../validation.js";
 
 export type ResolvedProtocolMedia = {
   index: number;
@@ -81,7 +86,7 @@ function collectWireParameters(input: ResolvedGenerationRequest): Record<string,
     if (value === undefined) continue;
     const spec = specs[key];
     const isSdkOnly = spec?.sdkOnly ?? DEFAULT_SDK_ONLY_PARAMS.has(key);
-    if (!isSdkOnly) output[key] = value;
+    if (!isSdkOnly) output[key] = filterSdkOnlyObjectProperties(value, spec);
   }
   return output;
 }
@@ -106,7 +111,10 @@ function collectTextsByRole(content: GenerationContentBlock[]): {
   return { ...(firstText !== undefined ? { firstText } : {}), texts, rawTexts };
 }
 
-export async function buildProtocolScope(input: GenerationAdapterInput): Promise<ProtocolScope> {
+export async function buildProtocolScope(
+  input: GenerationAdapterInput,
+  adapterOverride?: Record<string, unknown>,
+): Promise<ProtocolScope> {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   const { firstText, texts, rawTexts } = collectTextsByRole(input.request.content);
   const mediaBlocks = input.request.content.filter(
@@ -118,6 +126,7 @@ export async function buildProtocolScope(input: GenerationAdapterInput): Promise
       const resolvedUrl = (await input.context.resolveSource(block.source)).trim();
       const rawMeta = getBlockMeta(block);
       const role = typeof rawMeta?.role === "string" && rawMeta.role.trim() ? rawMeta.role.trim() : undefined;
+      const resolvedMeta = resolveContentBlockMeta(input.declaration, block, index);
       const ext = block.source.type === "url" ? extractUrlExtension(resolvedUrl) : undefined;
       return {
         index,
@@ -126,13 +135,17 @@ export async function buildProtocolScope(input: GenerationAdapterInput): Promise
         url: resolvedUrl,
         ...(block.source.type === "base64" ? { data: block.source.data, mediaType: block.source.mediaType } : {}),
         ...(role ? { role } : {}),
-        ...(rawMeta ? { meta: rawMeta } : {}),
+        ...(resolvedMeta !== undefined ? { meta: resolvedMeta } : {}),
         ...(ext ? { ext } : {}),
       };
     }),
   );
 
-  const configuredModel = input.declaration.adapter.upstreamModel ?? input.declaration.adapter.routingModel;
+  const configuredModel =
+    adapterOverride?.upstreamModel ??
+    adapterOverride?.routingModel ??
+    input.declaration.adapter.upstreamModel ??
+    input.declaration.adapter.routingModel;
   const upstreamModel =
     typeof configuredModel === "string" && configuredModel.trim() ? configuredModel.trim() : input.declaration.model;
 
@@ -142,6 +155,7 @@ export async function buildProtocolScope(input: GenerationAdapterInput): Promise
     request: input.request,
     parameters: input.parameters,
     meta: input.meta,
+    callerMetaKeys: new Set(),
     prompt,
   };
 
@@ -195,7 +209,7 @@ export function resolveReference(expr: string, scope: ProtocolScope): unknown {
   if (expr === "$model") return scope.model;
   if (expr === "$upstreamModel") return scope.upstreamModel;
   if (expr === "$prompt") return scope.prompt || undefined;
-  if (expr === "$promptRaw") return scope.firstText;
+  if (expr === "$firstText" || expr === "$promptRaw") return scope.firstText;
   if (expr === "$taskId") return scope.taskId;
   if (expr === "$parameters") return scope.parameters;
   if (expr === "$allParameters") return scope.allParameters;

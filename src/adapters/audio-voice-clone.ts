@@ -7,6 +7,7 @@ import {
 import { fetchTextWithTimeout, joinUrl } from "../http.js";
 import { extractGenerationResultFields, extractGenerationResultHeaderFields } from "../response-fields.js";
 import type { GenerationAdapter, GenerationAdapterInput, ResolvedGenerationRequest } from "../types.js";
+import { providerParameters } from "../utils.js";
 import { validateVoiceTag } from "./audio-voice-common.js";
 
 const REQUEST_TIMEOUT_MS = 210_000;
@@ -15,7 +16,7 @@ function cloneOptions(
   input: ResolvedGenerationRequest,
   block: Extract<ResolvedGenerationRequest["request"]["content"][number], { type: "audio" }>,
 ) {
-  const { language, tags, remove_background_noise: removeBackgroundNoise } = input.parameters;
+  const { language, tags, remove_background_noise: removeBackgroundNoise } = providerParameters(input);
   if (language !== undefined && (typeof language !== "string" || !language || language.trim() !== language)) {
     throw new GenerationValidationError(
       "Omit language for auto-detection, or provide a language tag without surrounding whitespace",

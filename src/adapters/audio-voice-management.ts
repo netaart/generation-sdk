@@ -12,6 +12,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
+import { providerParameters } from "../utils.js";
 import { validateVoiceTag } from "./audio-voice-common.js";
 
 const VOICES_PATH = "/v1/audio/voices";
@@ -55,7 +56,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
   const query = new URLSearchParams({ model });
   switch (operation) {
     case "design": {
-      const { preview_text, language, candidates, design_prompt_mode } = input.parameters;
+      const { preview_text, language, candidates, design_prompt_mode } = providerParameters(input);
       if (typeof preview_text !== "string" || !preview_text.trim()) {
         throw new GenerationValidationError("Voice design requires non-empty preview_text");
       }
@@ -84,7 +85,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
       if (text !== operation)
         throw new GenerationValidationError(`Use the literal text ${operation} for this operation`);
       if (operation === "list") {
-        const { limit, page_token, tag } = input.parameters;
+        const { limit, page_token, tag } = providerParameters(input);
         if (tag !== undefined) validateVoiceTag(tag);
         if (typeof page_token === "string" && !page_token.trim()) {
           throw new GenerationValidationError("Omit page_token for the first page, or provide a non-empty token");
@@ -105,7 +106,7 @@ function voiceCall(input: ResolvedGenerationRequest): VoiceCall {
       }
       const path = `${VOICES_PATH}/${encodeURIComponent(text)}`;
       if (operation === "publish") {
-        const { tags } = input.parameters;
+        const { tags } = providerParameters(input);
         if (Array.isArray(tags)) tags.forEach(validateVoiceTag);
         return {
           operation,

@@ -2,7 +2,7 @@ import { GenerationProviderError, GenerationTimeoutError, GenerationValidationEr
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
-import { compactObject, getBlockMeta, providerMeta } from "../utils.js";
+import { compactObject, getBlockMeta, providerMeta, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 // Keep per-request timeout comfortably above max_wait so polling controls total wait time.
@@ -248,15 +248,22 @@ function buildPayload(
     model_name: model.defaultModelName,
   };
 
+  const parameters = providerParameters(input, {
+    ...input.parameters,
+    duration: String(asInteger(input.parameters.duration, 5)),
+    mode: asString(input.parameters.mode) ?? "std",
+    cfg_scale: asNumber(input.parameters.cfg_scale) ?? 0.5,
+    aspect_ratio: asString(input.parameters.aspect_ratio) ?? "16:9",
+  });
   if (prompt) payload.prompt = prompt;
-  if (!payload.duration) payload.duration = String(asInteger(input.parameters.duration, 5));
-  if (!payload.mode) payload.mode = asString(input.parameters.mode) ?? "std";
-  if (payload.cfg_scale === undefined) payload.cfg_scale = asNumber(input.parameters.cfg_scale) ?? 0.5;
-  if (!payload.aspect_ratio) payload.aspect_ratio = asString(input.parameters.aspect_ratio) ?? "16:9";
-  if (payload.negative_prompt === undefined && asString(input.parameters.negative_prompt)) {
-    payload.negative_prompt = input.parameters.negative_prompt;
+  if (!payload.duration && parameters.duration !== undefined) payload.duration = parameters.duration;
+  if (!payload.mode && parameters.mode !== undefined) payload.mode = parameters.mode;
+  if (payload.cfg_scale === undefined && parameters.cfg_scale !== undefined) payload.cfg_scale = parameters.cfg_scale;
+  if (!payload.aspect_ratio && parameters.aspect_ratio !== undefined) payload.aspect_ratio = parameters.aspect_ratio;
+  if (payload.negative_prompt === undefined && asString(parameters.negative_prompt)) {
+    payload.negative_prompt = parameters.negative_prompt;
   }
-  if (payload.sound === undefined && asString(input.parameters.sound)) payload.sound = input.parameters.sound;
+  if (payload.sound === undefined && asString(parameters.sound)) payload.sound = parameters.sound;
   if (model.imageMode === "single" && images[0] && !hasPlainImagePayload(payload)) {
     payload.image = images[0].url;
     if (images[1] && payload.image_tail === undefined) payload.image_tail = images[1].url;
@@ -272,9 +279,9 @@ function buildPayload(
   if (model.imageMode === "multi" && images.length > 0 && !hasMultiImagePayload(payload)) {
     payload.image_list = buildMultiImageList(images);
   }
-  if (payload.seed === undefined && input.parameters.seed !== undefined) payload.seed = input.parameters.seed;
+  if (payload.seed === undefined && parameters.seed !== undefined) payload.seed = parameters.seed;
 
-  for (const [key, val] of Object.entries(input.parameters)) {
+  for (const [key, val] of Object.entries(parameters)) {
     if (
       val !== undefined &&
       ![

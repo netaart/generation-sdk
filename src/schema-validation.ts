@@ -45,6 +45,10 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === "string");
+}
+
 function isStringOrStringArray(value: unknown): value is string | string[] {
   return typeof value === "string" || (Array.isArray(value) && value.length > 0 && isStringArray(value));
 }
@@ -98,10 +102,12 @@ function isStringConstraints(value: Record<string, unknown>): boolean {
 }
 
 function isObjectProperties(value: Record<string, unknown>): boolean {
+  const { properties, required, allowUnknown = properties === undefined } = value;
   return (
-    (value.properties === undefined || isParameters(value.properties)) &&
-    (value.required === undefined || isStringArray(value.required)) &&
-    (value.allowUnknown === undefined || typeof value.allowUnknown === "boolean")
+    (properties === undefined || isParameters(properties)) &&
+    typeof allowUnknown === "boolean" &&
+    (required === undefined ||
+      (isStringArray(required) && (allowUnknown || required.every((key) => Object.hasOwn(properties ?? {}, key)))))
   );
 }
 
@@ -437,6 +443,9 @@ function isOutputBlockExtractorSpec(value: unknown): boolean {
   }
   if (typeof value.type !== "string" || !CONTENT_BLOCK_TYPES.has(value.type)) return false;
   return (
+    (value.type === "text"
+      ? value.text !== undefined || value.json !== undefined
+      : value.url !== undefined || value.base64 !== undefined) &&
     (value.url === undefined || isStringOrStringArray(value.url)) &&
     (value.base64 === undefined || isStringOrStringArray(value.base64)) &&
     (value.mediaType === undefined || isStringOrStringArray(value.mediaType)) &&
@@ -456,36 +465,65 @@ function isPollTimingSpec(value: unknown, allowNull: boolean): boolean {
   );
 }
 
+function isResponseCheckSpec(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.format === undefined || value.format === "json" || value.format === "binary" || value.format === "auto") &&
+    (value.expect === undefined || isRuleCondition(value.expect)) &&
+    (value.errorMessage === undefined || isStringOrStringArray(value.errorMessage)) &&
+    (value.noOutputMessage === undefined || typeof value.noOutputMessage === "string")
+  );
+}
+
+function isTransientErrorsSpec(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    (value.retryStatuses === undefined ||
+      (Array.isArray(value.retryStatuses) && value.retryStatuses.every(isFiniteNumber))) &&
+    (value.retryTransport === undefined || typeof value.retryTransport === "boolean") &&
+    (value.maxConsecutive === undefined || isNonNegativeInteger(value.maxConsecutive))
+  );
+}
+
 function isAdapterSpec(value: unknown): value is GenerationModelDeclaration["adapter"] {
   if (!isRecord(value) || typeof value.type !== "string" || !value.type.trim()) return false;
-  if (value.type === "http.request") {
-    return (
-      isHttpRequestSpec(value.request) &&
-      Array.isArray(value.output) &&
-      value.output.length > 0 &&
-      value.output.every(isOutputBlockExtractorSpec) &&
-      (value.retryable === undefined || typeof value.retryable === "boolean")
-    );
+  if (value.type !== "http.request" && value.type !== "http.poll") return true;
+  if (
+    !Array.isArray(value.output) ||
+    !value.output.length ||
+    !value.output.every(isOutputBlockExtractorSpec) ||
+    (value.response !== undefined && !isResponseCheckSpec(value.response)) ||
+    (value.retryable !== undefined && typeof value.retryable !== "boolean")
+  ) {
+    return false;
   }
-  if (value.type === "http.poll") {
-    const poll = value.poll;
-    return (
-      isHttpRequestSpec(value.submit) &&
-      isStringOrStringArray(value.taskId) &&
-      isRecord(poll) &&
-      typeof poll.path === "string" &&
-      poll.path.trim().length > 0 &&
-      (poll.intervalSec === undefined || isPollTimingSpec(poll.intervalSec, false)) &&
-      (poll.maxWaitSec === undefined || isPollTimingSpec(poll.maxWaitSec, true)) &&
-      isRecord(poll.status) &&
-      isStringOrStringArray(poll.status.path) &&
-      Array.isArray(value.output) &&
-      value.output.length > 0 &&
-      value.output.every(isOutputBlockExtractorSpec) &&
-      (value.retryable === undefined || typeof value.retryable === "boolean")
-    );
-  }
-  return true;
+  if (value.type === "http.request") return isHttpRequestSpec(value.request);
+
+  const poll = value.poll;
+  return (
+    isHttpRequestSpec(value.submit) &&
+    isStringOrStringArray(value.taskId) &&
+    (value.allowImmediateOutput === undefined || typeof value.allowImmediateOutput === "boolean") &&
+    (value.missingTaskIdMessage === undefined || typeof value.missingTaskIdMessage === "string") &&
+    isRecord(poll) &&
+    typeof poll.path === "string" &&
+    poll.path.trim().length > 0 &&
+    (poll.method === undefined || poll.method === "GET" || poll.method === "POST") &&
+    (poll.query === undefined || isRecord(poll.query)) &&
+    (poll.headers === undefined || isStringRecord(poll.headers)) &&
+    (poll.timeoutMs === undefined || isPositiveNumber(poll.timeoutMs)) &&
+    (poll.response === undefined || isResponseCheckSpec(poll.response)) &&
+    (poll.intervalSec === undefined || isPollTimingSpec(poll.intervalSec, false)) &&
+    (poll.maxWaitSec === undefined || isPollTimingSpec(poll.maxWaitSec, true)) &&
+    (poll.errorMessage === undefined || isStringOrStringArray(poll.errorMessage)) &&
+    (poll.transientErrors === undefined || isTransientErrorsSpec(poll.transientErrors)) &&
+    isRecord(poll.status) &&
+    isStringOrStringArray(poll.status.path) &&
+    (poll.status.succeeded === undefined || isStringArray(poll.status.succeeded)) &&
+    (poll.status.failed === undefined || isStringArray(poll.status.failed)) &&
+    (poll.status.pending === undefined || isStringArray(poll.status.pending)) &&
+    (poll.status.unknownMessage === undefined || typeof poll.status.unknownMessage === "string")
+  );
 }
 
 function isDecisionExample(value: unknown, modelRequired: boolean): boolean {
@@ -543,7 +581,8 @@ function hasSelectableOperations({
   operations,
   parameters = {},
   content,
-}: Pick<GenerationModelDeclaration, "operations" | "parameters" | "content">): boolean {
+  adapter,
+}: PublicGenerationModelDeclaration & { adapter?: GenerationModelDeclaration["adapter"] }): boolean {
   if (!operations) return true;
   const names = Object.keys(operations);
   const selector = parameters.operation;
@@ -558,7 +597,8 @@ function hasSelectableOperations({
     Object.values(operations).every(
       (operation) =>
         Object.keys(operation.parameters ?? {}).every((key) => !Object.hasOwn(parameters, key)) &&
-        contentTypes(operation.content).every((type) => !modelTypes.has(type)),
+        contentTypes(operation.content).every((type) => !modelTypes.has(type)) &&
+        (!adapter || !operation.adapter || isAdapterSpec({ ...adapter, ...operation.adapter })),
     )
   );
 }

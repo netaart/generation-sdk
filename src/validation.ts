@@ -2,7 +2,6 @@ import { GenerationConfigError, GenerationValidationError } from "./errors.js";
 import type {
   GenerateRequest,
   GenerationArrayItemSpec,
-  GenerationBlockMetaSpec,
   GenerationContentBlock,
   GenerationContentSpec,
   GenerationCustomValidator,
@@ -40,6 +39,23 @@ function base64ByteLength(data: string): number {
   return Math.max(0, Math.floor((compact.length * 3) / 4) - padding);
 }
 
+const MEDIA_FORMAT_ALIASES = new Map([
+  ["jpg", "image/jpeg"],
+  ["jpeg", "image/jpeg"],
+  ["image/jpg", "image/jpeg"],
+  ["mp3", "audio/mpeg"],
+  ["audio/mp3", "audio/mpeg"],
+  ["wav", "audio/wav"],
+  ["x-wav", "audio/wav"],
+  ["audio/x-wav", "audio/wav"],
+  ["glb", "model/gltf-binary"],
+]);
+
+function normalizeMediaFormat(format: string): string {
+  const name = format.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return MEDIA_FORMAT_ALIASES.get(name) ?? name;
+}
+
 function validateUrlConstraint(label: string, rawUrl: string, constraint: GenerationUrlConstraintSpec): void {
   const trimmed = rawUrl.trim();
   if (!trimmed) throw new GenerationValidationError(`${label} must be a non-empty URL`);
@@ -60,34 +76,6 @@ function validateUrlConstraint(label: string, rawUrl: string, constraint: Genera
   }
   if (constraint.allowCredentials === false && (parsed.username || parsed.password)) {
     throw new GenerationValidationError(`${label} must not contain embedded credentials`);
-  }
-}
-
-function validateBlockMetaFields(
-  blockType: string,
-  index: number,
-  meta: Record<string, unknown> | undefined,
-  spec: GenerationBlockMetaSpec,
-  allowRoleKey: boolean,
-): void {
-  const fields = spec.fields ?? {};
-  if (spec.allowUnknown === false) {
-    for (const key of Object.keys(meta ?? {})) {
-      if (allowRoleKey && key === "role") continue;
-      if (!Object.hasOwn(fields, key)) {
-        throw new GenerationValidationError(`Unknown ${blockType} content meta field: ${key}`);
-      }
-    }
-  }
-  for (const [key, fieldSpec] of Object.entries(fields)) {
-    const value = meta?.[key];
-    if (value === undefined) {
-      if (!fieldSpec.optional && fieldSpec.default === undefined) {
-        throw new GenerationValidationError(`${blockType} content block ${index} requires meta.${key}`);
-      }
-      continue;
-    }
-    validateSpecValue(`${blockType} content block ${index} meta.${key}`, fieldSpec, value);
   }
 }
 
@@ -179,6 +167,16 @@ export function validateGenerationContent(
       if (block.source.type === "url" && urlConstraint) {
         validateUrlConstraint(`${block.type} content block ${index} URL`, block.source.url, urlConstraint);
       }
+      if (block.source.type === "base64" && spec.media?.formats?.length) {
+        const mediaType = normalizeMediaFormat(block.source.mediaType);
+        const subtype = mediaType.split("/")[1];
+        const allowed = spec.media.formats.map(normalizeMediaFormat);
+        if (!allowed.includes(mediaType) && !(subtype && allowed.includes(subtype))) {
+          throw new GenerationValidationError(
+            `${block.type} content block ${index} has unsupported media format: ${mediaType}`,
+          );
+        }
+      }
       if (block.source.type === "base64" && spec.media?.maxBytes !== undefined) {
         if (base64ByteLength(block.source.data) > spec.media.maxBytes) {
           throw new GenerationValidationError(
@@ -207,16 +205,7 @@ export function validateGenerationContent(
       });
     }
 
-    const effectiveBlockMeta = roleSpec?.blockMeta ?? spec.blockMeta;
-    if (effectiveBlockMeta) {
-      validateBlockMetaFields(
-        block.type,
-        index,
-        block.meta,
-        effectiveBlockMeta,
-        Boolean(allowedRoles && allowedRoles.length > 0),
-      );
-    }
+    if (roleSpec?.blockMeta ?? spec.blockMeta) resolveContentBlockMeta(declaration, block, index);
   }
 
   if (declaration.content.maxMedia !== undefined && totalMediaCount > declaration.content.maxMedia) {
@@ -276,20 +265,72 @@ export function validateGenerationContent(
   }
 }
 
+export function resolveContentBlockMeta(
+  declaration: GenerationModelDeclaration,
+  block: GenerationContentBlock,
+  index?: number,
+): Record<string, unknown> | undefined {
+  const spec = declaration.content.input.find((item) => item.type === block.type);
+  const rawRole = getRole(block);
+  const role = typeof rawRole === "string" && rawRole.length > 0 ? rawRole : undefined;
+  const roleSpec = role ? spec?.roleSpecs?.[role] : undefined;
+  const effectiveBlockMeta = roleSpec?.blockMeta ?? spec?.blockMeta;
+  if (!effectiveBlockMeta) return block.meta ? cloneJson(block.meta) : undefined;
+
+  const fields = effectiveBlockMeta.fields ?? {};
+  const allowedRoles = spec?.roles ?? (spec?.roleSpecs ? Object.keys(spec.roleSpecs) : undefined);
+  const allowRoleKey = Boolean(allowedRoles?.length);
+  const rawMeta = block.meta ?? {};
+  if (effectiveBlockMeta.allowUnknown === false) {
+    for (const key of Object.keys(rawMeta)) {
+      if (allowRoleKey && key === "role") continue;
+      if (!Object.hasOwn(fields, key)) {
+        throw new GenerationValidationError(`Unknown ${block.type} content meta field: ${key}`);
+      }
+    }
+  }
+
+  const blockLabel = `${block.type} content block${index === undefined ? "" : ` ${index}`}`;
+  const resolved = cloneJson(rawMeta);
+  for (const [key, fieldSpec] of Object.entries(fields)) {
+    const label = `${blockLabel} meta.${key}`;
+    const rawValue = rawMeta[key];
+    if (rawValue === undefined) {
+      if (fieldSpec.default !== undefined) {
+        resolved[key] = normalizeResolvedValue(label, fieldSpec, cloneJson(fieldSpec.default));
+      } else if (!fieldSpec.optional) {
+        throw new GenerationValidationError(`${blockLabel} requires meta.${key}`);
+      } else {
+        delete resolved[key];
+      }
+      continue;
+    }
+    resolved[key] = normalizeResolvedValue(label, fieldSpec, rawValue);
+  }
+  return resolved;
+}
+
 function normalizeResolvedValue(
   label: string,
   spec: GenerationParameterSpec | GenerationMetaFieldSpec | GenerationArrayItemSpec,
   value: unknown,
 ): unknown {
+  if (spec.type === "object") {
+    if (!isRecord(value)) throw new GenerationValidationError(`${label} must be an object`);
+    return spec.properties || spec.required || spec.allowUnknown === false
+      ? resolveObjectProperties(label, spec, value)
+      : value;
+  }
+  if (spec.type === "array") {
+    const items = validateArrayConstraints(label, spec, value);
+    const normalizedItems = items.map((item, index) => normalizeResolvedValue(`${label}[${index}]`, spec.items, item));
+    validateArrayUniqueness(label, spec.unique, normalizedItems);
+    return normalizedItems;
+  }
+
   validateSpecValue(label, spec, value);
   if (spec.type === "string" && "trim" in spec && spec.trim && typeof value === "string") {
     return value.trim();
-  }
-  if (spec.type === "object" && isRecord(value) && spec.properties) {
-    return resolveObjectProperties(label, spec, value);
-  }
-  if (spec.type === "array" && Array.isArray(value)) {
-    return value.map((item, idx) => normalizeResolvedValue(`${label}[${idx}]`, spec.items, item));
   }
   return value;
 }
@@ -310,18 +351,20 @@ function resolveObjectProperties(
     }
   }
 
-  const requiredSet = new Set(spec.required ?? []);
   for (const [key, propSpec] of Object.entries(props)) {
     const childVal = value[key];
     if (childVal === undefined || (childVal === null && propSpec.optional)) {
       if (propSpec.default !== undefined) {
-        output[key] = cloneJson(propSpec.default);
-      } else if (requiredSet.has(key) || !propSpec.optional) {
+        output[key] = normalizeResolvedValue(`${label}.${key}`, propSpec, cloneJson(propSpec.default));
+      } else if (!propSpec.optional) {
         throw new GenerationValidationError(`Missing required field: ${label}.${key}`);
       }
       continue;
     }
     output[key] = normalizeResolvedValue(`${label}.${key}`, propSpec, childVal);
+  }
+  for (const key of spec.required ?? []) {
+    if (output[key] === undefined) throw new GenerationValidationError(`Missing required field: ${label}.${key}`);
   }
 
   return output;
@@ -330,6 +373,7 @@ function resolveObjectProperties(
 export function resolveGenerationParameters(
   declaration: GenerationModelDeclaration,
   parameters: Record<string, unknown> | undefined,
+  { deferRequired = false }: { deferRequired?: boolean } = {},
 ): Record<string, unknown> {
   const specs = declaration.parameters ?? {};
   const resolved: Record<string, unknown> = {};
@@ -346,8 +390,10 @@ export function resolveGenerationParameters(
   for (const [key, spec] of Object.entries(specs)) {
     const value = parameters?.[key];
     if (value === undefined || (value === null && spec.type === "object")) {
-      if (spec.default !== undefined) resolved[key] = cloneJson(spec.default);
-      else if (!spec.optional) throw new GenerationValidationError(`Missing required parameter: ${key}`);
+      if (spec.default !== undefined) {
+        resolved[key] = normalizeResolvedValue(`Parameter ${key}`, spec, cloneJson(spec.default));
+      } else if (!spec.optional && !deferRequired)
+        throw new GenerationValidationError(`Missing required parameter: ${key}`);
       continue;
     }
 
@@ -389,9 +435,10 @@ export function resolveGenerationOperation(
   const requested = parameters?.operation;
   const name = requested === undefined ? spec.default : requested;
   if (name === undefined) throw new GenerationValidationError("Missing required parameter: operation");
-  validateSpecValue("Parameter operation", spec, name);
-  const operation = typeof name === "string" && Object.hasOwn(operations, name) ? operations[name] : undefined;
-  if (!operation) throw new GenerationConfigError(`${model.model} does not declare operation ${String(name)}`);
+  const normalized = normalizeResolvedValue("Parameter operation", spec, name);
+  const operation =
+    typeof normalized === "string" && Object.hasOwn(operations, normalized) ? operations[normalized] : undefined;
+  if (!operation) throw new GenerationConfigError(`${model.model} does not declare operation ${String(normalized)}`);
 
   const mergedContent: GenerationModelDeclaration["content"] = {
     ...model.content,
@@ -472,6 +519,9 @@ function validateDimensions(
   const { min, max, multipleOf, pixels, aspectRatio } = spec;
   if (min !== undefined && dimensions.some((dimension) => dimension < min)) {
     throw new GenerationValidationError(`${label} dimensions must be >= ${min}`);
+  }
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+    throw new GenerationValidationError(`${label} dimensions must be > 0`);
   }
   if (max !== undefined && dimensions.some((dimension) => dimension > max)) {
     throw new GenerationValidationError(`${label} dimensions must be <= ${max}`);
@@ -605,21 +655,31 @@ function validateNumberRange(
   }
 }
 
-function validateArray(label: string, spec: Extract<GenerationParameterSpec, { type: "array" }>, value: unknown): void {
+function validateArrayConstraints(
+  label: string,
+  spec: Extract<GenerationParameterSpec, { type: "array" }>,
+  value: unknown,
+): unknown[] {
   if (!Array.isArray(value)) throw new GenerationValidationError(`${label} must be an array`);
   if (spec.min !== undefined && value.length < spec.min)
     throw new GenerationValidationError(`${label} must contain at least ${spec.min} item(s)`);
   if (spec.max !== undefined && value.length > spec.max)
     throw new GenerationValidationError(`${label} must contain at most ${spec.max} item(s)`);
-  if (spec.unique) {
-    const keys = value.map((item) => (typeof item === "object" && item !== null ? JSON.stringify(item) : item));
-    if (new Set(keys).size !== value.length) {
-      throw new GenerationValidationError(`${label} must not contain duplicate items`);
-    }
+  return value;
+}
+
+function validateArrayUniqueness(label: string, unique: boolean | undefined, items: unknown[]): void {
+  if (!unique) return;
+  const keys = items.map((item) => JSON.stringify(canonicalJson(item)));
+  if (new Set(keys).size !== items.length) {
+    throw new GenerationValidationError(`${label} must not contain duplicate items`);
   }
-  value.forEach((item, index) => {
-    validateSpecValue(`${label}[${index}]`, spec.items, item);
-  });
+}
+
+function validateArray(label: string, spec: Extract<GenerationParameterSpec, { type: "array" }>, value: unknown): void {
+  const items = validateArrayConstraints(label, spec, value);
+  const normalizedItems = items.map((item, index) => normalizeResolvedValue(`${label}[${index}]`, spec.items, item));
+  validateArrayUniqueness(label, spec.unique, normalizedItems);
 }
 
 function validateExplicitRequestMetaKeys(
@@ -640,6 +700,7 @@ export function resolveGenerationMeta(
   meta: Record<string, unknown> | undefined,
   content: GenerationContentBlock[],
   requestMeta?: { meta?: Record<string, unknown>; metadata?: Record<string, unknown> },
+  { deferRequired = false }: { deferRequired?: boolean } = {},
 ): Record<string, unknown> {
   const specs = declaration.meta?.fields ?? {};
   if (declaration.meta?.allowUnknown === false) {
@@ -668,8 +729,9 @@ export function resolveGenerationMeta(
   for (const [key, spec] of Object.entries(specs)) {
     const value = meta?.[key];
     if (value === undefined) {
-      if (spec.default !== undefined) resolved[key] = cloneJson(spec.default);
-      else if (!spec.optional) throw new GenerationValidationError(`Missing required meta: ${key}`);
+      if (spec.default !== undefined) {
+        resolved[key] = normalizeResolvedValue(`meta.${key}`, spec, cloneJson(spec.default));
+      } else if (!spec.optional && !deferRequired) throw new GenerationValidationError(`Missing required meta: ${key}`);
       continue;
     }
     resolved[key] = normalizeResolvedValue(`meta.${key}`, spec, value);
@@ -683,13 +745,13 @@ export function resolveGenerationMeta(
   if (!variant) throw new GenerationValidationError(`Unsupported meta.${taskField}: ${task}`);
 
   for (const key of variant.required ?? []) {
-    if (resolved[key] === undefined || resolved[key] === null || resolved[key] === "") {
+    if (!deferRequired && (resolved[key] === undefined || resolved[key] === null || resolved[key] === "")) {
       throw new GenerationValidationError(`meta.${taskField} ${task} requires meta.${key}`);
     }
   }
 
   for (const type of variant.requiredContent ?? []) {
-    if (!content.some((block) => block.type === type)) {
+    if (!deferRequired && !content.some((block) => block.type === type)) {
       throw new GenerationValidationError(`meta.${taskField} ${task} requires ${type} content`);
     }
   }
@@ -712,6 +774,7 @@ export type RuleEvaluationContext = {
   request: GenerateRequest;
   parameters: Record<string, unknown>;
   meta: Record<string, unknown>;
+  callerMetaKeys: Set<string>;
   prompt: string;
   response?: unknown;
 };
@@ -758,6 +821,23 @@ function isNonEmptyValue(value: unknown): boolean {
   return true;
 }
 
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson);
+  if (!isRecord(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonicalJson(value[key])]),
+  );
+}
+
+function jsonEquals(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  const aIsContainer = Array.isArray(a) || isRecord(a);
+  const bIsContainer = Array.isArray(b) || isRecord(b);
+  return aIsContainer && bIsContainer && JSON.stringify(canonicalJson(a)) === JSON.stringify(canonicalJson(b));
+}
+
 function matchesValueAssertions(
   value: unknown,
   spec: {
@@ -780,13 +860,13 @@ function matchesValueAssertions(
   if (spec.absent === false && value === undefined) return false;
   if (spec.nonEmpty === true && !isNonEmptyValue(value)) return false;
   if (spec.nonEmpty === false && isNonEmptyValue(value)) return false;
-  if ("equals" in spec && spec.equals !== undefined && value !== spec.equals) return false;
-  if ("notEquals" in spec && spec.notEquals !== undefined && value === spec.notEquals) return false;
-  if (spec.in !== undefined && !spec.in.includes(value)) return false;
-  if (spec.notIn?.includes(value)) return false;
+  if ("equals" in spec && spec.equals !== undefined && !jsonEquals(value, spec.equals)) return false;
+  if ("notEquals" in spec && spec.notEquals !== undefined && jsonEquals(value, spec.notEquals)) return false;
+  if (spec.in !== undefined && !spec.in.some((candidate) => jsonEquals(value, candidate))) return false;
+  if (spec.notIn?.some((candidate) => jsonEquals(value, candidate))) return false;
   if (spec.min !== undefined && (typeof value !== "number" || value < spec.min)) return false;
   if (spec.max !== undefined && (typeof value !== "number" || value > spec.max)) return false;
-  if (spec.equalsField !== undefined && value !== readRuleField(spec.equalsField, ctx)) return false;
+  if (spec.equalsField !== undefined && !jsonEquals(value, readRuleField(spec.equalsField, ctx))) return false;
   return true;
 }
 
@@ -831,7 +911,9 @@ export function evaluateRuleCondition(condition: GenerationRuleCondition, ctx: R
     const bm = condition.blockMeta;
     const blocks = filterContentBlocks(ctx.request.content, bm);
     if (blocks.length === 0) return bm.absent === true || bm.present === false;
-    return blocks.every((block) => matchesValueAssertions(block.meta?.[bm.key], bm, ctx));
+    return blocks.every((block) =>
+      matchesValueAssertions(resolveContentBlockMeta(ctx.declaration, block)?.[bm.key], bm, ctx),
+    );
   }
   return false;
 }
@@ -842,15 +924,36 @@ function writeTargetField(targetPath: string, value: unknown, ctx: RuleEvaluatio
     throw new GenerationConfigError(`Unsupported rule target field path: ${targetPath}`);
   }
   if (scope === "parameters") {
+    if (key === "operation") throw new GenerationConfigError("Rules cannot target parameters.operation");
+    if (!ctx.declaration.allowUnknownParameters && !Object.hasOwn(ctx.declaration.parameters ?? {}, key)) {
+      throw new GenerationConfigError(`Unknown rule target: ${targetPath}`);
+    }
     if (onlyIfUnset && ctx.request.parameters?.[key] !== undefined) return;
     if (value === undefined) delete ctx.parameters[key];
-    else ctx.parameters[key] = cloneJson(value);
+    else {
+      const paramSpec = ctx.declaration.parameters?.[key];
+      ctx.parameters[key] = paramSpec
+        ? normalizeResolvedValue(`Parameter ${key}`, paramSpec, cloneJson(value))
+        : cloneJson(value);
+    }
     return;
   }
   if (scope === "meta") {
-    if (onlyIfUnset && (ctx.request.meta?.[key] !== undefined || ctx.request.metadata?.[key] !== undefined)) return;
-    if (value === undefined) delete ctx.meta[key];
-    else ctx.meta[key] = cloneJson(value);
+    const spec = ctx.declaration.meta;
+    const metaKey = normalizeMetaKey(key);
+    if (spec?.allowUnknown === false && !Object.hasOwn(spec.fields ?? {}, metaKey)) {
+      throw new GenerationConfigError(`Unknown rule target: ${targetPath}`);
+    }
+    if (onlyIfUnset) {
+      if (ctx.callerMetaKeys.has(metaKey)) return;
+    }
+    if (value === undefined) delete ctx.meta[metaKey];
+    else {
+      const fieldSpec = spec?.fields?.[metaKey];
+      ctx.meta[metaKey] = fieldSpec
+        ? normalizeResolvedValue(`meta.${metaKey}`, fieldSpec, cloneJson(value))
+        : cloneJson(value);
+    }
     return;
   }
   throw new GenerationConfigError(`Rule target must start with parameters. or meta.: ${targetPath}`);
@@ -893,35 +996,75 @@ export function validateGenerationRequest(
   options?: { validators?: Record<string, GenerationCustomValidator> },
 ): ResolvedGenerationRequest {
   const activeDeclaration = resolveGenerationOperation(declaration, request.parameters);
+  const callerMetaKeys = new Set<string>();
+  for (const callerMeta of [request.metadata, request.meta, ...request.content.map((block) => block.meta)]) {
+    for (const [key, value] of Object.entries(callerMeta ?? {})) {
+      if (value !== undefined) callerMetaKeys.add(normalizeMetaKey(key));
+    }
+  }
   validateGenerationContent(activeDeclaration, request.content);
-  const parameters = resolveGenerationParameters(activeDeclaration, request.parameters);
-  const mergedMeta = mergeGenerationMeta({ ...(request.metadata ?? {}), ...(request.meta ?? {}) }, request.content);
-  const meta = resolveGenerationMeta(activeDeclaration, mergedMeta, request.content, {
-    ...(request.meta !== undefined ? { meta: request.meta } : {}),
-    ...(request.metadata !== undefined ? { metadata: request.metadata } : {}),
+  const normalizedContent = request.content.map((block, index) => {
+    const meta = resolveContentBlockMeta(activeDeclaration, block, index);
+    return meta === undefined ? block : { ...block, meta };
   });
-  const prompt = mergeTextBlocks(activeDeclaration, request.content);
+  const mergedMeta: Record<string, unknown> = {};
+  mergeMetaFields(mergedMeta, { ...request.metadata, ...request.meta });
+  const explicitContentMeta: Record<string, unknown> = {};
+  for (const [index, block] of request.content.entries()) {
+    const normalizedMeta = normalizedContent[index]?.meta;
+    for (const [key, value] of Object.entries(block.meta ?? {})) {
+      if (value === undefined || normalizedMeta?.[key] === undefined) continue;
+      const normalizedKey = normalizeMetaKey(key);
+      if (explicitContentMeta[normalizedKey] === undefined) {
+        explicitContentMeta[normalizedKey] = normalizedMeta[key];
+      }
+    }
+  }
+  const defaultContentMeta: Record<string, unknown> = {};
+  for (const [index, block] of normalizedContent.entries()) {
+    const callerMeta = request.content[index]?.meta;
+    for (const [key, value] of Object.entries(block.meta ?? {})) {
+      if (value === undefined || callerMeta?.[key] !== undefined) continue;
+      const normalizedKey = normalizeMetaKey(key);
+      if (defaultContentMeta[normalizedKey] === undefined) defaultContentMeta[normalizedKey] = value;
+    }
+  }
+  mergeMetaFields(mergedMeta, explicitContentMeta);
+  mergeMetaFields(mergedMeta, defaultContentMeta);
   const ctx: RuleEvaluationContext = {
     declaration: activeDeclaration,
     request,
-    parameters,
-    meta,
-    prompt,
+    parameters: resolveGenerationParameters(activeDeclaration, request.parameters, { deferRequired: true }),
+    callerMetaKeys,
+    meta: resolveGenerationMeta(activeDeclaration, mergedMeta, request.content, request, { deferRequired: true }),
+    prompt: mergeTextBlocks(activeDeclaration, request.content),
   };
   evaluateGenerationRules(ctx);
 
   const resolved: ResolvedGenerationRequest = {
     declaration: cloneJson(activeDeclaration),
     request,
-    parameters,
-    meta,
+    parameters: resolveGenerationParameters(activeDeclaration, ctx.parameters),
+    meta: resolveGenerationMeta(activeDeclaration, ctx.meta, request.content, request),
   };
 
   for (const validatorRef of activeDeclaration.validators ?? []) {
     const name = typeof validatorRef === "string" ? validatorRef : validatorRef.type;
     const validatorOptions = typeof validatorRef === "string" ? undefined : validatorRef.options;
-    const validator = options?.validators?.[name];
-    if (validator) validator(resolved, validatorOptions);
+    const validators = options?.validators;
+    const validator = validators && Object.hasOwn(validators, name) ? validators[name] : undefined;
+    if (!validator) {
+      throw new GenerationConfigError(`Validator ${name} required by ${activeDeclaration.model} is not registered`);
+    }
+    const maybePromise = validator(resolved, validatorOptions) as unknown;
+    if (
+      maybePromise !== null &&
+      (typeof maybePromise === "object" || typeof maybePromise === "function") &&
+      typeof (maybePromise as { then?: unknown }).then === "function"
+    ) {
+      void (maybePromise as Promise<unknown>).catch(() => undefined);
+      throw new GenerationConfigError(`Validator ${name} for ${activeDeclaration.model} must be synchronous`);
+    }
   }
 
   return { ...resolved, request: cloneJson(request) };

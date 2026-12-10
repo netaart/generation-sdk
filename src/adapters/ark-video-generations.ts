@@ -8,7 +8,7 @@ import type {
   GenerationSource,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject, getBlockMeta } from "../utils.js";
+import { compactObject, getBlockMeta, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 // Keep per-request timeout comfortably above max_wait so polling controls total wait time.
@@ -93,13 +93,23 @@ function lockedRatioKind(
 
 function resolveRatio(input: ResolvedGenerationRequest, mode: MediaMode | null): string {
   const requested = asString(input.request.parameters?.ratio);
+  const ratio = asString(input.parameters.ratio);
   const lockedModes = resolveAdaptiveRatioModes(input);
   const locked = lockedModes
     ? lockedRatioKind(lockedModes, mode, input.parameters, input.request.parameters, input.meta)
     : null;
-  if (!locked) return requested ?? asString(input.parameters.ratio) ?? "16:9";
-  if (requested !== undefined && requested !== "adaptive") {
-    throw new GenerationValidationError(`Seedance 2.5 ${locked} tasks require ratio=adaptive, got "${requested}"`);
+  if (!locked) return ratio ?? requested ?? "16:9";
+
+  const ratioSpec = input.declaration.parameters?.ratio;
+  const defaultRatio = ratioSpec?.type === "string" ? ratioSpec.default : undefined;
+  if (
+    (requested !== undefined && requested !== "adaptive" && ratio !== "adaptive") ||
+    (ratio !== undefined && ratio !== "adaptive" && ratio !== defaultRatio)
+  ) {
+    const conflictingRatio = ratio ?? requested;
+    throw new GenerationValidationError(
+      `Seedance 2.5 ${locked} tasks require ratio=adaptive, got "${conflictingRatio}"`,
+    );
   }
   return "adaptive";
 }
@@ -154,7 +164,7 @@ function assertSingleRole(media: InputMedia[], role: string, message: string): v
   }
 }
 
-function classifyMedia(media: VisualInputMedia[], allowMultiplePlainImages: boolean): MediaMode | null {
+function classifyMedia(media: VisualInputMedia[]): MediaMode | null {
   if (media.length === 0) return null;
 
   for (const item of media) {
@@ -189,7 +199,7 @@ function classifyMedia(media: VisualInputMedia[], allowMultiplePlainImages: bool
     return "frame";
   }
   if (hasPlain) {
-    if (!allowMultiplePlainImages && media.filter((item) => item.kind === "image" && !item.role).length > 1) {
+    if (media.length > 1) {
       throw new GenerationValidationError("Plain image mode supports at most one image");
     }
     return "image";
@@ -221,8 +231,7 @@ function inspectAndValidateArkInput(input: ResolvedGenerationRequest): {
   const audioInput = inputMedia.filter((item) => item.kind === "audio");
   validateAudioRoles(audioInput);
 
-  const allowMultiplePlain = input.declaration.adapter.allowMultiplePlainImages === true;
-  const mode = classifyMedia(visualInput, allowMultiplePlain);
+  const mode = classifyMedia(visualInput);
   const ratio = resolveRatio(input, mode);
   return { prompt, inputMedia, mode, ratio };
 }
@@ -350,12 +359,21 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
   const submitPath = asString(input.declaration.adapter.submitPath) ?? "/v1/video/generations";
   const upstreamModel = asString(input.declaration.adapter.upstreamModel) ?? input.declaration.model;
 
-  const payload: Record<string, unknown> = { model: upstreamModel, ...(prompt ? { prompt } : {}), duration };
-  const metadata: Record<string, unknown> = { fps, generate_audio: generateAudio, resolution, ratio };
-  if (seed !== undefined) metadata.seed = seed;
-  if (returnLastFrame) metadata.return_last_frame = true;
-  if (cameraFixed) metadata.camera_fixed = true;
-  if (watermark) metadata.watermark = true;
+  const payload: Record<string, unknown> = {
+    model: upstreamModel,
+    ...(prompt ? { prompt } : {}),
+    ...providerParameters(input, { duration }),
+  };
+  const metadata = providerParameters(input, {
+    fps,
+    generate_audio: generateAudio,
+    resolution,
+    ratio,
+    seed,
+    return_last_frame: returnLastFrame || undefined,
+    camera_fixed: cameraFixed || undefined,
+    watermark: watermark || undefined,
+  });
 
   if (mode === "frame" || mode === "reference") {
     metadata.content = [...buildVisualContent(visual, mode), ...buildAudioContent(audio)];

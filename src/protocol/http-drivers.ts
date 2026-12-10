@@ -4,7 +4,7 @@ import {
   GenerationTimeoutError,
   GenerationTransportError,
 } from "../errors.js";
-import { fetchWithTimeout, joinUrl } from "../http.js";
+import { fetchBodyWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type {
   GenerationAdapter,
@@ -74,16 +74,19 @@ function buildRequestInit(
   evaluatedBody: unknown;
 } {
   const method = spec.method ?? "POST";
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
-    ...spec.headers,
-  };
+  const headers: Record<string, string> = { ...spec.headers };
+  if (!Object.keys(headers).some((key) => key.toLowerCase() === "authorization")) {
+    headers.Authorization = `Bearer ${apiKey}`;
+  }
 
   let body: BodyInit | undefined;
   let evaluatedBody: unknown;
   if (spec.body !== undefined && method !== "GET") {
     evaluatedBody = evaluateTemplate(spec.body, scope);
     if (spec.encoding === "multipart") {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === "content-type") delete headers[key];
+      }
       const form = new FormData();
       if (isRecord(evaluatedBody)) {
         const appendValue = (key: string, val: unknown, multiple: boolean) => {
@@ -112,7 +115,9 @@ function buildRequestInit(
       }
       body = form;
     } else if (evaluatedBody !== undefined) {
-      headers["Content-Type"] ??= "application/json";
+      if (!Object.keys(headers).some((key) => key.toLowerCase() === "content-type")) {
+        headers["Content-Type"] = "application/json";
+      }
       body = JSON.stringify(evaluatedBody);
     }
   }
@@ -126,14 +131,13 @@ function buildRequestInit(
   return { init, evaluatedBody };
 }
 
-function wrapNonRetryableError(error: unknown, retryable: boolean | undefined): Error {
-  if (retryable !== false) return error instanceof Error ? error : new Error(String(error));
-  if (error instanceof GenerationProviderError) {
+function wrapNonRetryableError(error: unknown, retryable: boolean | undefined): unknown {
+  if (retryable === false && error instanceof GenerationProviderError) {
     const wrapped = new GenerationError(error.message);
     wrapped.cause = error;
     return wrapped;
   }
-  return error instanceof Error ? error : new GenerationError(String(error));
+  return error;
 }
 
 async function sendDeclarativeHttp(
@@ -141,44 +145,22 @@ async function sendDeclarativeHttp(
   spec: GenerationHttpRequestSpec,
   scope: ProtocolScope,
   fallbackTimeoutMs: number,
-  retryable: boolean | undefined,
   responseFormat: "json" | "binary" | "auto" = "auto",
 ): Promise<{ parsed: unknown; headers: Record<string, string>; evaluatedBody: unknown }> {
   const url = buildUrlWithQuery(input.context.baseUrl, spec, scope);
   const { init, evaluatedBody } = buildRequestInit(spec, scope, input.context.apiKey);
   const timeoutMs = resolveTimeoutMs(spec, scope, fallbackTimeoutMs);
 
-  let response: Response;
-  try {
-    response = await fetchWithTimeout(input.context.fetch, url, init, timeoutMs);
-  } catch (error) {
-    throw wrapNonRetryableError(error, retryable);
-  }
-
+  const { response, body } = await fetchBodyWithTimeout(input.context.fetch, url, init, timeoutMs, responseFormat);
   const headers = headersToRecord(response.headers);
-  const contentType = (headers["content-type"] ?? "").toLowerCase();
-  const isBinaryResponse =
-    response.ok &&
-    (responseFormat === "binary" ||
-      (responseFormat === "auto" && /^(?:audio|image|video|model)\/|application\/octet-stream/.test(contentType)));
-
-  if (isBinaryResponse) {
-    let buffer: ArrayBuffer;
-    try {
-      buffer = await response.arrayBuffer();
-    } catch (error) {
-      throw wrapNonRetryableError(error, retryable);
-    }
-    const bytes = Buffer.from(buffer);
+  if (typeof body !== "string") {
+    const bytes = Buffer.from(body);
     if (bytes.byteLength === 0) {
-      throw wrapNonRetryableError(
-        new GenerationProviderError(`${input.declaration.model} returned an empty binary body`, {
-          status: response.status,
-        }),
-        retryable,
-      );
+      throw new GenerationProviderError(`${input.declaration.model} returned an empty binary body`, {
+        status: response.status,
+      });
     }
-    const mediaType = contentType.split(";")[0]?.trim() || "application/octet-stream";
+    const mediaType = headers["content-type"]?.split(";")[0]?.trim().toLowerCase() || "application/octet-stream";
     return {
       parsed: { base64: bytes.toString("base64"), mediaType, byteLength: bytes.byteLength },
       headers,
@@ -186,58 +168,31 @@ async function sendDeclarativeHttp(
     };
   }
 
-  let text: string;
-  try {
-    text = await response.text();
-  } catch (error) {
-    throw wrapNonRetryableError(error, retryable);
-  }
-
   let parsed: unknown = {};
-  if (text.trim().length > 0) {
+  if (body.trim().length > 0) {
     try {
-      parsed = JSON.parse(text);
+      parsed = JSON.parse(body);
     } catch {
-      if (!response.ok) {
-        throw wrapNonRetryableError(
-          new GenerationProviderError(`${input.declaration.model} request failed (HTTP ${response.status})`, {
-            status: response.status,
-            body: text,
-          }),
-          retryable,
-        );
-      }
-      throw wrapNonRetryableError(
-        new GenerationProviderError(`${input.declaration.model} returned invalid JSON`, {
-          status: response.status,
-          body: text,
-        }),
-        retryable,
-      );
+      const message = response.ok ? "returned invalid JSON" : `request failed (HTTP ${response.status})`;
+      throw new GenerationProviderError(`${input.declaration.model} ${message}`, { status: response.status, body });
     }
   }
 
   if (!response.ok) {
     const errorScope = { ...scope, response: parsed, headers };
     const reason = resolveCandidateString(["error.message", "message", "detail", "fail_reason"], errorScope);
-    throw wrapNonRetryableError(
-      new GenerationProviderError(`${input.declaration.model} provider request failed${reason ? `: ${reason}` : ""}`, {
-        status: response.status,
-        body: text,
-        ...(isRecord(parsed) ? { details: parsed } : {}),
-      }),
-      retryable,
-    );
+    const message = `${input.declaration.model} provider request failed${reason ? `: ${reason}` : ""}`;
+    throw new GenerationProviderError(message, {
+      status: response.status,
+      body,
+      ...(isRecord(parsed) ? { details: parsed } : {}),
+    });
   }
 
   return { parsed, headers, evaluatedBody };
 }
 
-function verifyResponseExpectation(
-  check: GenerationHttpResponseCheckSpec | undefined,
-  scope: ProtocolScope,
-  retryable: boolean | undefined,
-): void {
+function verifyResponseExpectation(check: GenerationHttpResponseCheckSpec | undefined, scope: ProtocolScope): void {
   if (!check?.expect) return;
   const ok = evaluateRuleCondition(check.expect, {
     ...scope.ruleContext,
@@ -245,12 +200,9 @@ function verifyResponseExpectation(
   });
   if (!ok) {
     const reason = resolveCandidateString(check.errorMessage ?? ["error.message", "message", "fail_reason"], scope);
-    throw wrapNonRetryableError(
-      new GenerationProviderError(reason ?? `${scope.model} provider response did not satisfy expected contract`, {
-        details: compactObject({ taskId: scope.taskId, response: scope.response }),
-      }),
-      retryable,
-    );
+    throw new GenerationProviderError(reason ?? `${scope.model} provider response did not satisfy expected contract`, {
+      details: compactObject({ taskId: scope.taskId, response: scope.response }),
+    });
   }
 }
 
@@ -286,8 +238,8 @@ function isTransientError(
     return true;
   }
   if (error instanceof GenerationProviderError && error.status !== undefined) {
-    const retryStatuses = config.retryStatuses ?? [408, 429, 500, 502, 503, 504];
-    return retryStatuses.includes(error.status) || (retryStatuses.includes(500) && error.status >= 500);
+    if (config.retryStatuses !== undefined) return config.retryStatuses.includes(error.status);
+    return error.status === 408 || error.status === 429 || error.status >= 500;
   }
   return false;
 }
@@ -296,18 +248,17 @@ export async function executeHttpRequestConfig(
   input: GenerationAdapterInput,
   config: GenerationHttpRequestAdapterConfig,
 ): Promise<GenerationContentBlock[]> {
-  const scope = await buildProtocolScope(input);
-  const { parsed, headers } = await sendDeclarativeHttp(
-    input,
-    config.request,
-    scope,
-    DEFAULT_HTTP_TIMEOUT_MS,
-    config.retryable,
-    config.response?.format ?? "auto",
-  );
-  const responseScope: ProtocolScope = { ...scope, response: parsed, headers };
-  verifyResponseExpectation(config.response, responseScope, config.retryable);
   try {
+    const scope = await buildProtocolScope(input, config);
+    const { parsed, headers } = await sendDeclarativeHttp(
+      input,
+      config.request,
+      scope,
+      DEFAULT_HTTP_TIMEOUT_MS,
+      config.response?.format,
+    );
+    const responseScope: ProtocolScope = { ...scope, response: parsed, headers };
+    verifyResponseExpectation(config.response, responseScope);
     return extractOutputBlocks(
       config.output,
       responseScope,
@@ -322,41 +273,51 @@ export async function executeHttpPollConfig(
   input: GenerationAdapterInput,
   config: GenerationHttpPollAdapterConfig,
 ): Promise<GenerationContentBlock[]> {
-  const baseScope = await buildProtocolScope(input);
-  const {
-    parsed: submitted,
-    headers: submitHeaders,
-    evaluatedBody,
-  } = await sendDeclarativeHttp(input, config.submit, baseScope, DEFAULT_POLL_HTTP_TIMEOUT_MS, config.retryable);
+  try {
+    const baseScope = await buildProtocolScope(input, config);
+    const { parsed, headers, evaluatedBody } = await sendDeclarativeHttp(
+      input,
+      config.submit,
+      baseScope,
+      DEFAULT_POLL_HTTP_TIMEOUT_MS,
+      config.response?.format,
+    );
+    const taskScope = { ...baseScope, ...(isRecord(evaluatedBody) ? { submitPayload: evaluatedBody } : {}) };
+    const submitScope: ProtocolScope = { ...taskScope, response: parsed, headers };
+    verifyResponseExpectation(config.response, submitScope);
 
-  const submitScope: ProtocolScope = {
-    ...baseScope,
-    response: submitted,
-    headers: submitHeaders,
-    ...(isRecord(evaluatedBody) ? { submitPayload: evaluatedBody } : {}),
-  };
-  verifyResponseExpectation(config.response, submitScope, config.retryable);
-
-  const taskId = resolveCandidateString(config.taskId, submitScope);
-  if (!taskId) {
-    if (config.allowImmediateOutput) {
-      return extractOutputBlocks(
-        config.output,
-        submitScope,
-        config.response?.noOutputMessage ?? `${input.declaration.model} returned no output`,
+    const taskId = resolveCandidateString(config.taskId, submitScope);
+    if (!taskId) {
+      if (config.allowImmediateOutput) {
+        return extractOutputBlocks(
+          config.output,
+          submitScope,
+          config.response?.noOutputMessage ?? `${input.declaration.model} returned no output`,
+        );
+      }
+      throw new GenerationProviderError(
+        config.missingTaskIdMessage ?? `${input.declaration.model} provider did not return a task id`,
+        { details: { response: parsed } },
       );
     }
-    throw wrapNonRetryableError(
-      new GenerationProviderError(
-        config.missingTaskIdMessage ?? `${input.declaration.model} provider did not return a task id`,
-        { details: { response: submitted } },
-      ),
-      config.retryable,
-    );
-  }
 
-  const intervalMs = resolvePollTiming(config.poll.intervalSec, baseScope, DEFAULT_POLL_INTERVAL_SEC) * 1000;
-  const maxWaitMs = resolveMaxWaitMs(config.poll.maxWaitSec, baseScope);
+    return await pollForOutput(input, config, { ...taskScope, taskId });
+  } catch (error) {
+    throw wrapNonRetryableError(error, config.retryable);
+  }
+}
+
+async function pollForOutput(
+  input: GenerationAdapterInput,
+  config: GenerationHttpPollAdapterConfig,
+  pollBaseScope: ProtocolScope,
+): Promise<GenerationContentBlock[]> {
+  const pollResponseSpec = config.poll.response ?? config.response;
+  const { taskId } = pollBaseScope;
+  const intervalMs = resolvePollTiming(config.poll.intervalSec, pollBaseScope, DEFAULT_POLL_INTERVAL_SEC) * 1000;
+  const maxWaitMs = resolveMaxWaitMs(config.poll.maxWaitSec, pollBaseScope);
+  const deadlineMs = maxWaitMs === undefined ? undefined : Date.now() + maxWaitMs;
+  const pollTimeoutMs = config.poll.timeoutMs ?? DEFAULT_POLL_HTTP_TIMEOUT_MS;
   const succeededSet = new Set(
     (config.poll.status.succeeded ?? DEFAULT_SUCCEEDED_STATUSES).map((s) => s.toLowerCase()),
   );
@@ -371,33 +332,24 @@ export async function executeHttpPollConfig(
     ...(config.poll.query ? { query: config.poll.query } : {}),
     ...(config.poll.headers ? { headers: config.poll.headers } : {}),
     ...(config.poll.body !== undefined ? { body: config.poll.body } : {}),
-    ...(config.poll.timeoutMs !== undefined ? { timeoutMs: config.poll.timeoutMs } : {}),
-  };
-
-  const pollBaseScope: ProtocolScope = {
-    ...baseScope,
-    taskId,
-    ...(isRecord(evaluatedBody) ? { submitPayload: evaluatedBody } : {}),
   };
 
   let consecutiveFailures = 0;
   const maxConsecutive = config.poll.transientErrors?.maxConsecutive ?? 0;
 
   for await (const _ of taskPollTicks(maxWaitMs, intervalMs)) {
+    const remainingMs = deadlineMs === undefined ? undefined : deadlineMs - Date.now();
+    if (remainingMs !== undefined && remainingMs <= 0) break;
+    const timeoutMs = remainingMs === undefined ? pollTimeoutMs : Math.max(1, Math.min(pollTimeoutMs, remainingMs));
     let rawStatus: unknown;
     let pollHeaders: Record<string, string>;
     try {
-      const res = await sendDeclarativeHttp(
-        input,
-        pollRequestSpec,
-        pollBaseScope,
-        DEFAULT_POLL_HTTP_TIMEOUT_MS,
-        config.retryable,
-      );
+      const res = await sendDeclarativeHttp(input, pollRequestSpec, pollBaseScope, timeoutMs, pollResponseSpec?.format);
       rawStatus = res.parsed;
       pollHeaders = res.headers;
       consecutiveFailures = 0;
     } catch (error) {
+      if (error instanceof GenerationTimeoutError && deadlineMs !== undefined && Date.now() >= deadlineMs) break;
       if (
         config.poll.transientErrors &&
         maxConsecutive > 0 &&
@@ -418,14 +370,6 @@ export async function executeHttpPollConfig(
     const rawStatusValue = resolveCandidateString(config.poll.status.path, pollScope) ?? "";
     const normalizedStatus = rawStatusValue.toLowerCase();
 
-    if (succeededSet.has(normalizedStatus)) {
-      return extractOutputBlocks(
-        config.output,
-        pollScope,
-        config.response?.noOutputMessage ?? `${input.declaration.model} task succeeded but returned no output`,
-      );
-    }
-
     if (failedSet.has(normalizedStatus)) {
       const reason = resolveCandidateString(
         config.poll.errorMessage ?? [
@@ -439,25 +383,28 @@ export async function executeHttpPollConfig(
         ],
         pollScope,
       );
-      throw wrapNonRetryableError(
-        new GenerationProviderError(
-          `${input.declaration.model} generation ${normalizedStatus}${reason ? `: ${reason}` : ""}`,
-          {
-            details: compactObject({ taskId, task_id: taskId, message: reason, rawStatus }),
-          },
-        ),
-        config.retryable,
+      throw new GenerationProviderError(
+        `${input.declaration.model} generation ${normalizedStatus}${reason ? `: ${reason}` : ""}`,
+        { details: compactObject({ taskId, task_id: taskId, message: reason, rawStatus }) },
+      );
+    }
+
+    verifyResponseExpectation(pollResponseSpec, pollScope);
+    if (succeededSet.has(normalizedStatus)) {
+      return extractOutputBlocks(
+        config.output,
+        pollScope,
+        pollResponseSpec?.noOutputMessage ??
+          config.response?.noOutputMessage ??
+          `${input.declaration.model} task succeeded but returned no output`,
       );
     }
 
     if (pendingSet && !pendingSet.has(normalizedStatus)) {
-      throw wrapNonRetryableError(
-        new GenerationProviderError(
-          config.poll.status.unknownMessage ??
-            `${input.declaration.model} task returned unknown status: ${rawStatusValue || "empty"}`,
-          { details: { taskId, task_id: taskId, rawStatus } },
-        ),
-        config.retryable,
+      throw new GenerationProviderError(
+        config.poll.status.unknownMessage ??
+          `${input.declaration.model} task returned unknown status: ${rawStatusValue || "empty"}`,
+        { details: { taskId, task_id: taskId, rawStatus } },
       );
     }
   }
