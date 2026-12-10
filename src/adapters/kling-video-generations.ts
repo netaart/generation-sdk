@@ -2,7 +2,7 @@ import { GenerationProviderError, GenerationTimeoutError, GenerationValidationEr
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
-import { compactObject, getBlockMeta, providerMeta } from "../utils.js";
+import { compactObject, getBlockMeta, providerMeta, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 // Keep per-request timeout comfortably above max_wait so polling controls total wait time.
@@ -12,15 +12,16 @@ const DEFAULT_MAX_WAIT_SEC = 900;
 
 type KlingImageMode = "none" | "single" | "omni" | "multi";
 
-const KLING_MODELS: Record<
-  string,
-  {
-    submitPath: string;
-    defaultModelName: string;
-    imageMode: KlingImageMode;
-    allowPromptlessOmni?: boolean;
-  }
-> = {
+type KlingAdapterConfig = {
+  submitPath: string;
+  pollPathPrefix?: string;
+  defaultModelName: string;
+  imageMode: KlingImageMode;
+  allowPromptlessOmni?: boolean;
+};
+
+// Legacy defaults for v1 declarations that omit explicit adapter fields in YAML.
+const LEGACY_KLING_MODELS: Record<string, KlingAdapterConfig> = {
   "kling-text-to-video": {
     submitPath: "/kling/v1/videos/text2video",
     defaultModelName: "kling-v3",
@@ -204,15 +205,41 @@ function buildMultiImageList(images: ResolvedImage[]): MultiImageReference[] {
   return images.map((image) => ({ image: image.url }));
 }
 
-function resolveKlingModel(input: GenerationAdapterInput) {
-  const model = KLING_MODELS[input.declaration.model];
-  if (!model) throw new GenerationValidationError(`Unsupported Kling generation model: ${input.declaration.model}`);
-  return model;
+function isKlingImageMode(value: unknown): value is KlingImageMode {
+  return value === "none" || value === "single" || value === "omni" || value === "multi";
+}
+
+function resolveKlingModel(input: GenerationAdapterInput): KlingAdapterConfig {
+  const adapter = input.declaration.adapter;
+  const legacy = LEGACY_KLING_MODELS[input.declaration.model];
+  const submitPath = asString(adapter.submitPath) ?? legacy?.submitPath;
+  const defaultModelName =
+    asString(adapter.upstreamModel) ??
+    asString(adapter.modelName) ??
+    legacy?.defaultModelName ??
+    input.declaration.model;
+  const imageMode = isKlingImageMode(adapter.imageMode)
+    ? adapter.imageMode
+    : (legacy?.imageMode ?? (input.declaration.content.input.some((s) => s.type === "image") ? "single" : "none"));
+  const allowPromptlessOmni =
+    typeof adapter.allowPromptless === "boolean" ? adapter.allowPromptless : (legacy?.allowPromptlessOmni ?? false);
+  const pollPathPrefix = asString(adapter.pollPathPrefix);
+
+  if (!submitPath) {
+    throw new GenerationValidationError(`Unsupported Kling generation model: ${input.declaration.model}`);
+  }
+  return {
+    submitPath,
+    ...(pollPathPrefix ? { pollPathPrefix } : {}),
+    defaultModelName,
+    imageMode,
+    allowPromptlessOmni,
+  };
 }
 
 function buildPayload(
   input: GenerationAdapterInput,
-  model: (typeof KLING_MODELS)[string],
+  model: KlingAdapterConfig,
   prompt: string,
   images: ResolvedImage[],
 ): Record<string, unknown> {
@@ -221,15 +248,22 @@ function buildPayload(
     model_name: model.defaultModelName,
   };
 
+  const parameters = providerParameters(input, {
+    ...input.parameters,
+    duration: String(asInteger(input.parameters.duration, 5)),
+    mode: asString(input.parameters.mode) ?? "std",
+    cfg_scale: asNumber(input.parameters.cfg_scale) ?? 0.5,
+    aspect_ratio: asString(input.parameters.aspect_ratio) ?? "16:9",
+  });
   if (prompt) payload.prompt = prompt;
-  if (!payload.duration) payload.duration = String(asInteger(input.parameters.duration, 5));
-  if (!payload.mode) payload.mode = asString(input.parameters.mode) ?? "std";
-  if (payload.cfg_scale === undefined) payload.cfg_scale = asNumber(input.parameters.cfg_scale) ?? 0.5;
-  if (!payload.aspect_ratio) payload.aspect_ratio = asString(input.parameters.aspect_ratio) ?? "16:9";
-  if (payload.negative_prompt === undefined && asString(input.parameters.negative_prompt)) {
-    payload.negative_prompt = input.parameters.negative_prompt;
+  if (!payload.duration && parameters.duration !== undefined) payload.duration = parameters.duration;
+  if (!payload.mode && parameters.mode !== undefined) payload.mode = parameters.mode;
+  if (payload.cfg_scale === undefined && parameters.cfg_scale !== undefined) payload.cfg_scale = parameters.cfg_scale;
+  if (!payload.aspect_ratio && parameters.aspect_ratio !== undefined) payload.aspect_ratio = parameters.aspect_ratio;
+  if (payload.negative_prompt === undefined && asString(parameters.negative_prompt)) {
+    payload.negative_prompt = parameters.negative_prompt;
   }
-  if (payload.sound === undefined && asString(input.parameters.sound)) payload.sound = input.parameters.sound;
+  if (payload.sound === undefined && asString(parameters.sound)) payload.sound = parameters.sound;
   if (model.imageMode === "single" && images[0] && !hasPlainImagePayload(payload)) {
     payload.image = images[0].url;
     if (images[1] && payload.image_tail === undefined) payload.image_tail = images[1].url;
@@ -245,7 +279,28 @@ function buildPayload(
   if (model.imageMode === "multi" && images.length > 0 && !hasMultiImagePayload(payload)) {
     payload.image_list = buildMultiImageList(images);
   }
-  if (payload.seed === undefined && input.parameters.seed !== undefined) payload.seed = input.parameters.seed;
+  if (payload.seed === undefined && parameters.seed !== undefined) payload.seed = parameters.seed;
+
+  for (const [key, val] of Object.entries(parameters)) {
+    if (
+      val !== undefined &&
+      ![
+        "duration",
+        "mode",
+        "cfg_scale",
+        "aspect_ratio",
+        "negative_prompt",
+        "sound",
+        "seed",
+        "poll_interval",
+        "max_wait",
+        "operation",
+      ].includes(key) &&
+      payload[key] === undefined
+    ) {
+      payload[key] = val;
+    }
+  }
 
   return payload;
 }
@@ -349,9 +404,10 @@ export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput
   const taskId = extractTaskId(task);
   const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
   const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
+  const pollPrefix = model.pollPathPrefix ?? model.submitPath;
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
-    const rawStatus = (await requestJson(input, `${model.submitPath}/${encodeURIComponent(taskId)}`, {
+    const rawStatus = (await requestJson(input, `${pollPrefix}/${encodeURIComponent(taskId)}`, {
       method: "GET",
     })) as TaskStatusResponse;
     const status = extractStatus(rawStatus);

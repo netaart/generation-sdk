@@ -14,7 +14,7 @@ import type {
   GenerationSourceResolver,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject } from "../utils.js";
+import { compactObject, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 // 任务成功之后的那次查询要等网关把全部结果文件归档完成。单次请求的超时低于 Node fetch 默认 300 秒的响应头超时，
@@ -326,7 +326,8 @@ function getOperation(input: ResolvedGenerationRequest): MeshyOperation {
 
 // 请求体由声明过的 parameters 和内容块组成；请求 meta 和内容块的其他 meta 不会发送给 Meshy。
 function planBody(input: ResolvedGenerationRequest): BodyFields {
-  const parameters = Object.fromEntries(Object.entries(input.parameters).filter(([key]) => !SDK_PARAMETERS.has(key)));
+  const parameters = providerParameters(input);
+  for (const key of SDK_PARAMETERS) delete parameters[key];
   return getOperation(input).plan(classifyContent(input), parameters);
 }
 

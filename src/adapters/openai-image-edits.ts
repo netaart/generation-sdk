@@ -1,7 +1,7 @@
 import { GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
-import { compactArray, compactObject } from "../utils.js";
+import { compactArray, compactObject, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 const REQUEST_TIMEOUT_MS = 300_000;
@@ -51,7 +51,7 @@ export async function openAiImageEditsAdapter(input: GenerationAdapterInput): Pr
   body.set("model", input.declaration.model);
   body.set("prompt", prompt);
   body.set("image", firstUrlImage(input));
-  for (const [key, value] of Object.entries(input.parameters)) {
+  for (const [key, value] of Object.entries(providerParameters(input))) {
     if (value !== undefined && value !== null) body.set(key, String(value));
   }
 

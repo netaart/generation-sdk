@@ -81,7 +81,24 @@ function getH3InputMedia(input: ResolvedGenerationRequest): H3InputMedia[] {
     .map((block) => ({ kind: block.type, source: block.source, role: getMediaRole(block) }));
 }
 
-function classifyMedia(media: H3InputMedia[]): H3Mode {
+function classifyMedia(media: H3InputMedia[], declaration?: ResolvedGenerationRequest["declaration"]): H3Mode {
+  const imageSpec = declaration?.content.input.find((s) => s.type === "image");
+  const videoSpec = declaration?.content.input.find((s) => s.type === "video");
+  const audioSpec = declaration?.content.input.find((s) => s.type === "audio");
+  const maxRefImages =
+    imageSpec?.roleSpecs?.reference_image?.max ?? imageSpec?.roleCounts?.reference_image?.max ?? MAX_REFERENCE_IMAGES;
+  const maxRefVideos =
+    videoSpec?.roleSpecs?.reference_video?.max ??
+    videoSpec?.roleCounts?.reference_video?.max ??
+    videoSpec?.max ??
+    MAX_REFERENCE_VIDEOS;
+  const maxRefAudio =
+    audioSpec?.roleSpecs?.reference_audio?.max ??
+    audioSpec?.roleCounts?.reference_audio?.max ??
+    audioSpec?.max ??
+    MAX_REFERENCE_AUDIO;
+  const maxMedia = declaration?.content.maxMedia ?? MAX_MEDIA_COUNT;
+
   let firstFrames = 0;
   let lastFrames = 0;
   let referenceImages = 0;
@@ -113,18 +130,18 @@ function classifyMedia(media: H3InputMedia[]): H3Mode {
   if (firstFrames > 1 || lastFrames > 1) {
     throw new GenerationValidationError("MiniMax H3 supports at most one first_frame and one last_frame image");
   }
-  if (referenceImages > MAX_REFERENCE_IMAGES) {
-    throw new GenerationValidationError(`MiniMax H3 supports at most ${MAX_REFERENCE_IMAGES} reference images`);
+  if (referenceImages > maxRefImages) {
+    throw new GenerationValidationError(`MiniMax H3 supports at most ${maxRefImages} reference images`);
   }
-  if (referenceVideos > MAX_REFERENCE_VIDEOS) {
-    throw new GenerationValidationError(`MiniMax H3 supports at most ${MAX_REFERENCE_VIDEOS} reference videos`);
+  if (referenceVideos > maxRefVideos) {
+    throw new GenerationValidationError(`MiniMax H3 supports at most ${maxRefVideos} reference videos`);
   }
-  if (referenceAudio > MAX_REFERENCE_AUDIO) {
-    throw new GenerationValidationError(`MiniMax H3 supports at most ${MAX_REFERENCE_AUDIO} reference audio files`);
+  if (referenceAudio > maxRefAudio) {
+    throw new GenerationValidationError(`MiniMax H3 supports at most ${maxRefAudio} reference audio files`);
   }
-  if (media.length > MAX_MEDIA_COUNT) {
+  if (media.length > maxMedia) {
     throw new GenerationValidationError(
-      `MiniMax H3 supports at most ${MAX_MEDIA_COUNT} media items; received ${referenceImages} reference images, ${referenceVideos} reference videos, ${referenceAudio} reference audio inputs, and ${firstFrames + lastFrames} frame images`,
+      `MiniMax H3 supports at most ${maxMedia} media items; received ${referenceImages} reference images, ${referenceVideos} reference videos, ${referenceAudio} reference audio inputs, and ${firstFrames + lastFrames} frame images`,
     );
   }
 
@@ -267,16 +284,17 @@ export async function buildH3CreatePayload(input: ResolvedGenerationRequest, res
   if (!prompt) throw new GenerationValidationError("Prompt text is required");
 
   const inputMedia = getH3InputMedia(input);
-  const mode = classifyMedia(inputMedia);
+  const mode = classifyMedia(inputMedia, input.declaration);
   const media = await resolveMedia(resolveSource, inputMedia);
   const enabled = input.meta.context_ir_enabled;
+  const specs = input.declaration.parameters;
   return {
     model: input.declaration.model,
     content: buildContent(prompt, media),
-    resolution: resolveResolution(input.parameters.resolution),
-    duration: resolveDuration(input.parameters.duration),
-    ratio: resolveRatio(input.parameters.ratio, mode),
-    aigc_watermark: asBoolean(input.parameters.aigc_watermark, false),
+    ...(specs?.resolution?.sdkOnly ? {} : { resolution: resolveResolution(input.parameters.resolution) }),
+    ...(specs?.duration?.sdkOnly ? {} : { duration: resolveDuration(input.parameters.duration) }),
+    ...(specs?.ratio?.sdkOnly ? {} : { ratio: resolveRatio(input.parameters.ratio, mode) }),
+    ...(specs?.aigc_watermark?.sdkOnly ? {} : { aigc_watermark: asBoolean(input.parameters.aigc_watermark, false) }),
     ...(enabled === undefined ? {} : { metadata: { context_ir_enabled: enabled } }),
   };
 }

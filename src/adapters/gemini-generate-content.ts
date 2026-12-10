@@ -1,7 +1,7 @@
 import { GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
-import { compactArray, compactObject } from "../utils.js";
+import { compactArray, compactObject, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 const REQUEST_TIMEOUT_MS = 300_000;
@@ -141,14 +141,38 @@ export async function geminiGenerateContentAdapter(input: GenerationAdapterInput
       .map((block) => imageBlockToGeminiPart(input, block)),
   );
 
-  const generationConfig: Record<string, unknown> = { responseModalities: ["IMAGE"] };
-  const aspectRatio = input.parameters.aspect_ratio;
-  const imageSize = input.parameters.image_size;
+  const generationConfig: Record<string, unknown> = {
+    responseModalities: ["IMAGE"],
+    ...(typeof input.declaration.adapter.generationConfig === "object" &&
+    input.declaration.adapter.generationConfig !== null &&
+    !Array.isArray(input.declaration.adapter.generationConfig)
+      ? (input.declaration.adapter.generationConfig as Record<string, unknown>)
+      : {}),
+  };
+  const parameters = providerParameters(input);
+  const aspectRatio = parameters.aspect_ratio;
+  const imageSize = parameters.image_size;
   if (typeof aspectRatio === "string" || typeof imageSize === "string") {
     const image: Record<string, string> = {};
     if (typeof aspectRatio === "string") image.aspectRatio = aspectRatio;
     if (typeof imageSize === "string") image.imageSize = imageSize;
-    generationConfig.imageConfig = image;
+    generationConfig.imageConfig = {
+      ...(typeof generationConfig.imageConfig === "object" &&
+      generationConfig.imageConfig !== null &&
+      !Array.isArray(generationConfig.imageConfig)
+        ? (generationConfig.imageConfig as Record<string, unknown>)
+        : {}),
+      ...image,
+    };
+  }
+  const paramMap = input.declaration.adapter.parameterMap;
+  if (paramMap && typeof paramMap === "object" && !Array.isArray(paramMap)) {
+    for (const [paramKey, targetKey] of Object.entries(paramMap as Record<string, unknown>)) {
+      const val = parameters[paramKey];
+      if (val !== undefined && typeof targetKey === "string" && targetKey) {
+        generationConfig[targetKey] = val;
+      }
+    }
   }
 
   const payload = {

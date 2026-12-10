@@ -357,7 +357,7 @@ describe("config", () => {
     const packageJson = JSON.parse(await readFile(join(process.cwd(), "package.json"), "utf8")) as {
       exports?: Record<string, unknown>;
     };
-    expect(Object.keys(packageJson.exports ?? {})).toEqual([".", "./models"]);
+    expect(Object.keys(packageJson.exports ?? {})).toEqual([".", "./models", "./validation", "./plugin"]);
     const readme = await readFile(join(process.cwd(), "README.md"), "utf8");
     expect(readme).not.toContain("@neta-art/generation/models/");
     expect(readme).toContain("Qwen: `voice_prompt` design OR one-reference clone");

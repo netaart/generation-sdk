@@ -2,16 +2,23 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { listBuiltinGenerationModels } from "../builtins.js";
-import { createGenerationClient } from "../client.js";
-import { stringifyGenerationModelDeclaration } from "../config.js";
+import { createGenerationClientWithPlugins } from "../client.js";
+import {
+  readGenerationModelDeclarationsFromDirectory,
+  readGenerationModelDeclarationsFromFiles,
+  stringifyGenerationModelDeclaration,
+} from "../config.js";
 import { exportBuiltinModelConfig, exportBuiltinModelConfigs } from "../export-config.js";
-import type { GenerationContentBlock } from "../types.js";
+import type { GenerationContentBlock, GenerationModelDeclaration } from "../types.js";
+import { addUniqueRequiredMediaRoles, createCliMediaBlock } from "./media-content.js";
+import { writeOutputFiles } from "./output-files.js";
+import { resolvePluginSpecifier } from "./plugin-specifier.js";
 
 function usage(): never {
   console.log(`neta-generation
 
 Usage:
-  neta-generation generate <model> --prompt <text> [--param key=value] [--image-url <url>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
+  neta-generation generate <model> [--prompt <text>] [--param key=value] [--image-url [role=]<url>] [--video-url [role=]<url>] [--audio-url [role=]<url>] [--models-dir <dir>] [--model-file <file>] [--plugin <module>] [--out <directory>] [--debug] [--debug-sensitive] [--no-debug-response-body]
   neta-generation models list
   neta-generation models export <model> --out <file>
   neta-generation models export-all --out <directory>
@@ -70,41 +77,32 @@ function outputSummary(block: GenerationContentBlock): unknown {
   };
 }
 
-async function writeOutputFiles(directory: string, output: GenerationContentBlock[]): Promise<void> {
-  await mkdir(directory, { recursive: true });
-  await Promise.all(
-    output.map(async (block, index) => {
-      if (
-        (block.type !== "image" && block.type !== "video" && block.type !== "audio") ||
-        block.source.type !== "base64"
-      ) {
-        return;
-      }
-      const extension = block.source.mediaType.split("/")[1]?.split("+")[0] || block.type;
-      await writeFile(
-        join(directory, `${String(index + 1).padStart(2, "0")}.${extension}`),
-        Buffer.from(block.source.data, "base64"),
-      );
-    }),
-  );
-}
-
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === "generate") {
     const model = args[1];
     const prompt = readOption(args, "--prompt");
     const apiKey = process.env.NETA_ROUTER_API_KEY;
-    if (!model || !prompt || !apiKey) usage();
+    if (!model || !apiKey) usage();
 
     const outputDirectory = readOption(args, "--out");
     const content: GenerationContentBlock[] = [
-      { type: "text", text: prompt },
-      ...readOptions(args, "--image-url").map((url) => ({
-        type: "image" as const,
-        source: { type: "url" as const, url },
-      })),
+      ...(prompt !== null ? [{ type: "text" as const, text: prompt }] : []),
+      ...readOptions(args, "--image-url").map((value) => createCliMediaBlock("image", value)),
+      ...readOptions(args, "--video-url").map((value) => createCliMediaBlock("video", value)),
+      ...readOptions(args, "--audio-url").map((value) => createCliMediaBlock("audio", value)),
     ];
+
+    const customModels: GenerationModelDeclaration[] = [];
+    for (const dir of readOptions(args, "--models-dir")) {
+      customModels.push(...(await readGenerationModelDeclarationsFromDirectory(dir)));
+    }
+    const modelFiles = readOptions(args, "--model-file");
+    if (modelFiles.length > 0) {
+      customModels.push(...(await readGenerationModelDeclarationsFromFiles(modelFiles)));
+    }
+    const pluginSpecs = readOptions(args, "--plugin").map(resolvePluginSpecifier);
+
     const parameters = Object.fromEntries(readOptions(args, "--param").map(parseParameter));
     const baseUrl = readOption(args, "--base-url");
     const debug = hasFlag(args, "--debug")
@@ -114,12 +112,14 @@ async function main() {
           includeResponseBody: !hasFlag(args, "--no-debug-response-body"),
         }
       : undefined;
-    const client = createGenerationClient({
+    const client = await createGenerationClientWithPlugins(pluginSpecs, {
       apiKey,
+      ...(customModels.length > 0 ? { models: customModels, includeBuiltinModels: true } : {}),
       ...(baseUrl ? { baseUrl } : {}),
       ...(debug ? { debug } : {}),
     });
-    const output = await client.generate({ model, content, parameters });
+    const contentWithRoles = addUniqueRequiredMediaRoles(client.getModel(model), parameters, content);
+    const output = await client.generate({ model, content: contentWithRoles, parameters });
     if (outputDirectory) await writeOutputFiles(outputDirectory, output);
     console.log(JSON.stringify(output.map(outputSummary), null, 2));
     return;

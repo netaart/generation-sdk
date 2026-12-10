@@ -10,6 +10,7 @@ pricing:
   note: BytePlus list USD; varies by resolution and video input
 adapter:
   type: ark.videoGenerations
+  adaptiveRatioModes: [frame, edit, extend]
 content:
   input:
     - type: text
@@ -30,7 +31,7 @@ content:
       description: Optional public URL image input. Use meta.role as first_frame, last_frame, or reference_image.
     - type: video
       required: false
-      max: 1
+      max: 10
       sources:
         - url
       roles:
@@ -39,13 +40,13 @@ content:
       description: Optional public URL reference video input. Use meta.role as reference_video.
     - type: audio
       required: false
-      max: 3
+      max: 10
       sources:
         - url
       roles:
         - reference_audio
       roleRequired: true
-      description: Optional public URL reference audio. Use meta.role reference_audio. Audio cannot be the only media input; include at least one image or video.
+      description: Optional public URL reference audio. Use meta.role reference_audio.
 parameters:
   duration:
     type: integer

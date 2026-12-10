@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createGenerationClient, type GenerationProviderError } from "../../src/index.js";
+import {
+  createGenerationClient,
+  type GenerationProviderError,
+  parseGenerationModelDeclaration,
+} from "../../src/index.js";
 
 describe("gemini.generateContent adapter", () => {
   it("emits redacted debug request events", async () => {
@@ -122,6 +126,45 @@ describe("gemini.generateContent adapter", () => {
         responseModalities: ["IMAGE"],
         imageConfig: { aspectRatio: "21:9", imageSize: "4K" },
       },
+    });
+  });
+
+  it("merges request image settings into the declared imageConfig", async () => {
+    const declaration = parseGenerationModelDeclaration(`
+schema: neta.generation.model.v2
+model: gemini-image-config-merge
+adapter:
+  type: gemini.generateContent
+  generationConfig:
+    imageConfig: { imageSize: "2K", crop: CENTER }
+content: { input: [{ type: text, required: true }] }
+parameters:
+  aspect_ratio: { type: string, optional: true }
+  image_size: { type: string, optional: true }
+`);
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const client = createGenerationClient({
+      apiKey: "key",
+      models: [declaration],
+      includeBuiltinModels: false,
+      fetch: async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url: String(url), init: init ?? {} });
+        return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "done" }] } }] }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    await client.generate({
+      model: declaration.model,
+      content: [{ type: "text", text: "hello" }],
+      parameters: { aspect_ratio: "1:1" },
+    });
+    expect(JSON.parse(String(calls[0]?.init.body)).generationConfig.imageConfig).toEqual({
+      imageSize: "2K",
+      crop: "CENTER",
+      aspectRatio: "1:1",
     });
   });
 

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createGenerationClient, type GenerationContentBlock, type GenerationProviderError } from "../../src/index.js";
+import {
+  createGenerationClient,
+  type GenerationContentBlock,
+  type GenerationProviderError,
+  parseGenerationModelDeclaration,
+} from "../../src/index.js";
 
 type FetchCall = { url: string; init: RequestInit };
 
@@ -78,7 +83,116 @@ async function runSuccessfulVideoGeneration(
   }
 }
 
+async function runConfiguredVideoGeneration(
+  declaration: ReturnType<typeof parseGenerationModelDeclaration>,
+  content: GenerationContentBlock[],
+  parameters: Record<string, unknown> = {},
+) {
+  vi.useFakeTimers();
+  const calls: FetchCall[] = [];
+  const fetchMock = async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    if (init?.method === "POST") return new Response(JSON.stringify({ task_id: "task-1" }), { status: 200 });
+    return new Response(JSON.stringify({ data: { status: "SUCCESS", result_url: "https://example.com/out.mp4" } }), {
+      status: 200,
+    });
+  };
+
+  try {
+    const client = createGenerationClient({
+      apiKey: "key",
+      models: [declaration],
+      includeBuiltinModels: false,
+      fetch: fetchMock as typeof fetch,
+    });
+    const promise = client.generate({
+      model: declaration.model,
+      content,
+      parameters: { poll_interval: 1, max_wait: 30, ...parameters },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const output = await promise;
+    return { calls, output };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("ark.videoGenerations adapter", () => {
+  it("uses rule-resolved ratios for locked and unlocked tasks", async () => {
+    const lockedDeclaration = parseGenerationModelDeclaration(`
+schema: neta.generation.model.v2
+model: rule-resolved-locked-ratio
+adapter: { type: ark.videoGenerations, adaptiveRatioModes: [frame] }
+content:
+  input:
+    - { type: text, required: true }
+    - { type: image, max: 1, roles: [first_frame], roleRequired: true }
+parameters:
+  duration: { type: integer, default: 5 }
+  ratio: { type: string, default: "16:9", enum: ["16:9", "9:16", "1:1", adaptive] }
+  poll_interval: { type: number, default: 1, optional: true, sdkOnly: true }
+  max_wait: { type: integer, default: 30, optional: true, sdkOnly: true }
+rules: [{ set: { parameters.ratio: adaptive } }]
+`);
+    const locked = await runConfiguredVideoGeneration(
+      lockedDeclaration,
+      [textBlock("animate the still"), imageBlock("https://example.com/first.jpg", { role: "first_frame" })],
+      { ratio: "9:16" },
+    );
+    expect((parseCreateBody(locked.calls).metadata as Record<string, unknown>).ratio).toBe("adaptive");
+
+    const unlockedDeclaration = parseGenerationModelDeclaration(`
+schema: neta.generation.model.v2
+model: rule-resolved-unlocked-ratio
+adapter: { type: ark.videoGenerations, adaptiveRatioModes: [frame] }
+content: { input: [{ type: text, required: true }] }
+parameters:
+  duration: { type: integer, default: 5 }
+  ratio: { type: string, default: "16:9", enum: ["16:9", "9:16", "1:1", adaptive] }
+  poll_interval: { type: number, default: 1, optional: true, sdkOnly: true }
+  max_wait: { type: integer, default: 30, optional: true, sdkOnly: true }
+rules: [{ set: { parameters.ratio: "1:1" } }]
+`);
+    const unlocked = await runConfiguredVideoGeneration(unlockedDeclaration, [textBlock("a city at dusk")], {
+      ratio: "9:16",
+    });
+    expect((parseCreateBody(unlocked.calls).metadata as Record<string, unknown>).ratio).toBe("1:1");
+  });
+
+  it("rejects a locked ratio assigned by a rule away from the schema default", async () => {
+    const declaration = parseGenerationModelDeclaration(`
+schema: neta.generation.model.v2
+model: rule-conflicting-locked-ratio
+adapter: { type: ark.videoGenerations, adaptiveRatioModes: [frame] }
+content:
+  input:
+    - { type: text, required: true }
+    - { type: image, max: 1, roles: [first_frame], roleRequired: true }
+parameters:
+  duration: { type: integer, default: 5 }
+  ratio: { type: string, default: "16:9", enum: ["16:9", "9:16", adaptive] }
+  poll_interval: { type: number, default: 1, optional: true, sdkOnly: true }
+  max_wait: { type: integer, default: 30, optional: true, sdkOnly: true }
+rules: [{ set: { parameters.ratio: "9:16" } }]
+`);
+    const client = createGenerationClient({
+      apiKey: "key",
+      models: [declaration],
+      includeBuiltinModels: false,
+      fetch: async () => {
+        throw new Error("fetch should not be called");
+      },
+    });
+
+    await expect(
+      client.generate({
+        model: declaration.model,
+        content: [textBlock("animate the still"), imageBlock("https://example.com/first.jpg", { role: "first_frame" })],
+      }),
+    ).rejects.toThrow('Seedance 2.5 first/last-frame tasks require ratio=adaptive, got "9:16"');
+  });
+
   it("creates and polls video tasks", async () => {
     vi.useFakeTimers();
     const calls: Array<{ url: string; init: RequestInit }> = [];

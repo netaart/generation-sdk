@@ -12,6 +12,7 @@ import {
 } from "./config.js";
 import { GenerationConfigError } from "./errors.js";
 import { createDebugFetch, joinUrl } from "./http.js";
+import { loadGenerationPlugins, resolveGenerationPlugins } from "./plugin.js";
 import {
   extractGenerationResultFields,
   extractGenerationResultHeaderFields,
@@ -29,13 +30,7 @@ import type {
   ResolvedGenerationRequest,
 } from "./types.js";
 import { cloneJson } from "./utils.js";
-import {
-  mergeGenerationMeta,
-  resolveGenerationMeta,
-  resolveGenerationOperation,
-  resolveGenerationParameters,
-  validateGenerationContent,
-} from "./validation.js";
+import { resolveGenerationOperation, validateGenerationRequest } from "./validation.js";
 
 const DEFAULT_BASE_URL = "https://router.neta.art";
 const REDACTED = "[REDACTED]";
@@ -169,6 +164,10 @@ function createDecisionMetadataCapture(fetchFn: typeof fetch) {
 export function createGenerationClient(options: CreateGenerationClientOptions = {}): GenerationClientWithResult {
   const models = resolveModels(options);
   const byModel = new Map(models.map((declaration) => [declaration.model, declaration]));
+  const pluginRegistry = resolveGenerationPlugins(options.plugins);
+  const resolvedAdapters = { ...pluginRegistry.adapters, ...options.adapters };
+  const resolvedSourceResolver =
+    options.sourceResolver ?? pluginRegistry.sourceResolver ?? defaultGenerationSourceResolver;
   const fetchFn = options.fetch ?? globalThis.fetch;
   if (!fetchFn) throw new GenerationConfigError("A fetch implementation is required");
   const debug = resolveDebugConfig(options.debug);
@@ -196,20 +195,24 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
   }
 
   function validateRequest(request: GenerateRequest): ResolvedGenerationRequest {
-    const declaration = resolveGenerationOperation(requireModel(request.model), request.parameters);
-    const entryPoint = DECISION_ENTRY_POINTS.get(declaration.adapter.type);
+    const rawDeclaration = requireModel(request.model);
+    const activeDeclaration = resolveGenerationOperation(rawDeclaration, request.parameters);
+    const entryPoint = DECISION_ENTRY_POINTS.get(activeDeclaration.adapter.type);
     if (entryPoint) {
       throw new GenerationConfigError(`Model ${request.model} requires ${entryPoint} with state and questions`);
     }
-    validateGenerationContent(declaration, request.content);
-    const parameters = resolveGenerationParameters(declaration, request.parameters);
-    const meta = resolveGenerationMeta(
-      declaration,
-      mergeGenerationMeta({ ...(request.metadata ?? {}), ...(request.meta ?? {}) }, request.content),
-      request.content,
-    );
-    const resolved = { declaration: cloneJson(declaration), request, parameters, meta };
-    tryGetGenerationAdapter(declaration.adapter.type, options.adapters)?.validate?.(resolved);
+    const resolved = validateGenerationRequest(rawDeclaration, request, { validators: pluginRegistry.validators });
+    const res = tryGetGenerationAdapter(resolved.declaration.adapter.type, resolvedAdapters)?.validate?.(
+      resolved,
+    ) as unknown;
+    if (
+      res !== null &&
+      (typeof res === "object" || typeof res === "function") &&
+      typeof (res as { then?: unknown }).then === "function"
+    ) {
+      void (res as Promise<unknown>).catch(() => undefined);
+      throw new GenerationConfigError(`Adapter ${resolved.declaration.adapter.type} validate() must be synchronous`);
+    }
     return { ...resolved, request: cloneJson(request) };
   }
 
@@ -217,14 +220,14 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
     const resolved = validateRequest(request);
     const apiKey = request.apiKey ?? options.apiKey;
     if (!apiKey) throw new GenerationConfigError("apiKey is required");
-    const adapter = getGenerationAdapter(resolved.declaration.adapter.type, options.adapters);
+    const adapter = getGenerationAdapter(resolved.declaration.adapter.type, resolvedAdapters);
     return adapter({
       ...resolved,
       context: {
         apiKey,
         baseUrl: request.baseUrl ?? options.baseUrl ?? DEFAULT_BASE_URL,
         fetch,
-        resolveSource: options.sourceResolver ?? defaultGenerationSourceResolver,
+        resolveSource: resolvedSourceResolver,
       },
     });
   }
@@ -330,6 +333,17 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
   };
 
   return client;
+}
+
+export async function createGenerationClientWithPlugins(
+  pluginSpecifiers: readonly string[],
+  options: CreateGenerationClientOptions = {},
+): Promise<GenerationClientWithResult> {
+  const loaded = await loadGenerationPlugins(pluginSpecifiers);
+  return createGenerationClient({
+    ...options,
+    plugins: [...loaded, ...(options.plugins ?? [])],
+  });
 }
 
 export async function createGenerationClientFromFiles(
