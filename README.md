@@ -425,6 +425,7 @@ const client = createGenerationClient({
 - `inworld-tts-2`
 - `inworld-tts-2-flash`
 - `gemini-3.1-flash-image-preview`
+- `nano-banana-3`
 - `kling-text-to-video`
 - `kling-image-to-video`
 - `kling-omni-video`
@@ -487,9 +488,12 @@ These image models use the same client API as the other built-in models:
 
 - `z-image-turbo`
 - `qwen-image-edit`
+- `nano-banana-3`
 - `noobxl-t2i-onediff`
 - `noobxl-i2i-ipa-onediff`
 - `birefnet-general`
+
+`nano-banana-3` uses Gemini's native image-generation endpoint and supports 1K, 2K, and 4K output across all 14 aspect ratios. Prompts can request layer separation to return multiple images; transparent backgrounds are available only with PNG output.
 
 ```ts
 await client.generate({

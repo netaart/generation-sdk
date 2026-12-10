@@ -2250,6 +2250,12 @@ const builtinModels = [
     { imageSize: { default: "2K", values: ["512", "1K", "2K", "4K"], example: "1K" } },
   ),
   geminiImageModel(
+    "nano-banana-3",
+    "Nano Banana 3",
+    "Image generation with 1K, 2K, or 4K output; 8K is not supported. Prompts can request layer separation to return multiple images, and transparent backgrounds are available only with PNG output.",
+    { imageSize: { default: "2K", values: ["1K", "2K", "4K"], example: "1K" } },
+  ),
+  geminiImageModel(
     "gemini-3.1-flash-lite-image",
     "Gemini 3.1 Flash Lite Image",
     "Excels at text rendering, UI components and icons, commercial visuals, and image editing. It supports both photorealistic and non-photorealistic styles, producing clean, consistent results while preserving key features from references. Strong natural-language understanding and broad world knowledge help it follow complex prompts. This Lite variant produces fixed 1K output and is optimized for fast generation at a moderate price.",
