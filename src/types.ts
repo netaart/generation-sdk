@@ -564,19 +564,40 @@ export type GenerationDebugConfig = GenerationDebugOptions & {
   logger: GenerationDebugLogger;
 };
 
+/** A task the provider accepted and will finish later. */
+export type GenerationSubmission = {
+  taskId: string;
+};
+
 export type GenerationAdapterContext = {
   apiKey: string;
   baseUrl: string;
   fetch: typeof fetch;
   resolveSource: GenerationSourceResolver;
+  /**
+   * Reports a task as soon as the provider accepts it. An adapter reports before it waits for the
+   * result, and the awaited return value settles before any further request is made.
+   */
+  onSubmitted?: (submission: GenerationSubmission) => void | Promise<void>;
 };
 
 export type GenerationAdapterInput = ResolvedGenerationRequest & {
   context: GenerationAdapterContext;
 };
 
+export type GenerationResumeInput = GenerationAdapterInput & GenerationSubmission;
+
 export type GenerationAdapter = ((input: GenerationAdapterInput) => Promise<GenerationContentBlock[]>) & {
   validate?: (input: ResolvedGenerationRequest) => void;
+  /** Waits for a reported submission without submitting the request again. */
+  resume?: (input: GenerationResumeInput) => Promise<GenerationContentBlock[]>;
+};
+
+export type GenerateOptions = {
+  /** Receives each task the provider accepts for the request. */
+  onSubmitted?: GenerationAdapterContext["onSubmitted"];
+  /** Waits for an earlier submission instead of submitting the request again. */
+  resume?: GenerationSubmission;
 };
 
 export type GenerationCustomValidator = (input: ResolvedGenerationRequest, options?: Record<string, unknown>) => void;
@@ -616,7 +637,7 @@ export type GenerationClient = {
   /** Evaluates state and questions with the official OpenRouter SDK's Decisions API. */
   decisions: OpenRouter["alpha"]["decisions"]["create"];
   /** Validates the request and sends it to the model adapter. */
-  generate(request: GenerateRequest): Promise<GenerationContentBlock[]>;
+  generate(request: GenerateRequest, options?: GenerateOptions): Promise<GenerationContentBlock[]>;
   /** Resolves model defaults and all available validation rules without requiring an API key or making a network request. */
   validate(request: GenerateRequest): ResolvedGenerationRequest;
   /** Returns cloned, machine-readable declarations for every available model. */
@@ -643,5 +664,5 @@ export type GenerationClientWithResult = GenerationClient & {
     options?: OpenRouterRequestOptions,
   ): Promise<DecisionsResultWithMetadata>;
   /** Generates content and returns observed request metadata such as requestId and cost when available. */
-  generateResult(request: GenerateRequest): Promise<GenerationResult>;
+  generateResult(request: GenerateRequest, options?: GenerateOptions): Promise<GenerationResult>;
 };

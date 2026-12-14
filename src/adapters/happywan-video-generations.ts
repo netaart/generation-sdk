@@ -2,8 +2,10 @@ import { GenerationProviderError, GenerationTimeoutError, GenerationValidationEr
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type {
+  GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationResumeInput,
   GenerationSource,
   GenerationSourceResolver,
   ResolvedGenerationRequest,
@@ -137,10 +139,16 @@ function buildContent(media: ResolvedMedia[]): HappywanContentItem[] {
   });
 }
 
-export async function buildHappywanVideoPayload(
-  input: ResolvedGenerationRequest,
-  resolveSource: GenerationSourceResolver,
-): Promise<Record<string, unknown>> {
+type HappywanPlan = {
+  prompt: string;
+  inputMedia: InputMedia[];
+  taskType: string;
+  ratio: string;
+  duration: number;
+  resolution: string;
+};
+
+function planHappywanVideo(input: ResolvedGenerationRequest): HappywanPlan {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   const inputMedia = getInputMedia(input);
   if (!prompt && inputMedia.length === 0) {
@@ -149,29 +157,39 @@ export async function buildHappywanVideoPayload(
 
   const { hasFrames, hasReferences } = validateMedia(inputMedia);
   const taskType = resolveTaskType(input, hasFrames, hasReferences);
-  const ratio = resolveRatio(input, taskType);
-  const duration = resolveDuration(input, taskType);
-  const resolution = input.parameters.resolution as string;
-  const outputFormat = input.parameters.output_format as string;
-  const media = await resolveMedia(resolveSource, inputMedia);
-  const payload: Record<string, unknown> = {
+  return {
+    prompt,
+    inputMedia,
+    taskType,
+    ratio: resolveRatio(input, taskType),
+    duration: resolveDuration(input, taskType),
+    resolution: input.parameters.resolution as string,
+  };
+}
+
+export async function buildHappywanVideoPayload(
+  input: ResolvedGenerationRequest,
+  resolveSource: GenerationSourceResolver,
+): Promise<Record<string, unknown>> {
+  const plan = planHappywanVideo(input);
+  const media = await resolveMedia(resolveSource, plan.inputMedia);
+  return {
     model: input.declaration.model,
-    ...(prompt ? { prompt } : {}),
+    ...(plan.prompt ? { prompt: plan.prompt } : {}),
     content: buildContent(media),
     ...providerParameters(input, {
-      resolution,
-      ratio,
-      duration,
+      resolution: plan.resolution,
+      ratio: plan.ratio,
+      duration: plan.duration,
       audio: input.parameters.audio,
       return_last_frame: input.parameters.return_last_frame,
     }),
     watermark: false,
     metadata: {
-      reference_task_type: input.declaration.parameters?.task_type?.sdkOnly ? undefined : taskType,
-      ...providerParameters(input, { output_format: outputFormat }),
+      reference_task_type: input.declaration.parameters?.task_type?.sdkOnly ? undefined : plan.taskType,
+      ...providerParameters(input, { output_format: input.parameters.output_format as string }),
     },
   };
-  return payload;
 }
 
 function extractTaskId(response: unknown): string {
@@ -249,17 +267,24 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return parsed;
 }
 
-export async function happywanVideoGenerationsAdapter(
-  input: GenerationAdapterInput,
-): Promise<GenerationContentBlock[]> {
+async function runHappywanVideoGenerations(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
   const payload = await buildHappywanVideoPayload(input, input.context.resolveSource);
-  const pollIntervalSec = input.parameters.poll_interval as number;
-  const maxWaitSec = input.parameters.max_wait as number;
   const task = await requestJson(input, "/v1/video/generations", {
     method: "POST",
     body: JSON.stringify(payload),
   });
   const taskId = extractTaskId(task);
+  await input.context.onSubmitted?.({ taskId });
+  return pollHappywanTask(input, planHappywanVideo(input), taskId);
+}
+
+async function pollHappywanTask(
+  input: GenerationAdapterInput,
+  plan: HappywanPlan,
+  taskId: string,
+): Promise<GenerationContentBlock[]> {
+  const pollIntervalSec = input.parameters.poll_interval as number;
+  const maxWaitSec = input.parameters.max_wait as number;
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
     const rawStatus = await requestJson(input, `/v1/video/generations/${encodeURIComponent(taskId)}`, {
@@ -277,9 +302,9 @@ export async function happywanVideoGenerationsAdapter(
         task_id: taskId,
         status: status.status,
         usage: status.usage,
-        resolution: normalizeResolution(status.usage?.SR, payload.resolution),
-        ratio: asString(status.usage?.ratio) ?? payload.ratio,
-        duration: status.usage?.output_video_duration ?? (payload.duration === -1 ? undefined : payload.duration),
+        resolution: normalizeResolution(status.usage?.SR, plan.resolution),
+        ratio: asString(status.usage?.ratio) ?? plan.ratio,
+        duration: status.usage?.output_video_duration ?? (plan.duration === -1 ? undefined : plan.duration),
       });
       const result: GenerationContentBlock[] = [
         { type: "video", source: { type: "url", url: status.videoUrl }, meta: videoMeta },
@@ -305,3 +330,7 @@ export async function happywanVideoGenerationsAdapter(
 
   throw new GenerationTimeoutError("Timed out waiting for HappyWan video generation", { task_id: taskId });
 }
+
+export const happywanVideoGenerationsAdapter: GenerationAdapter = Object.assign(runHappywanVideoGenerations, {
+  resume: (input: GenerationResumeInput) => pollHappywanTask(input, planHappywanVideo(input), input.taskId),
+});

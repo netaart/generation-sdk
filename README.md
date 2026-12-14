@@ -691,6 +691,32 @@ await client.generate({
 });
 ```
 
+## Resuming a submitted task
+
+Adapters that submit a task and poll for its result (video, 3D, music, and `http.poll`) report the accepted task through `onSubmitted` before the first status request. The SDK awaits the callback, so a caller can persist the task ID knowing the provider has already accepted the request:
+
+```ts
+const output = await client.generate(
+  { model: "seedance-2-0-fast", content: [{ type: "text", text: "a cat playing piano" }] },
+  {
+    onSubmitted: async ({ taskId }) => {
+      await saveTaskId(taskId);
+    },
+  },
+);
+```
+
+Pass a saved task ID back with `resume` to wait for that task again, for example after the process that submitted it restarted. The provider receives status requests only; nothing is submitted a second time:
+
+```ts
+const output = await client.generate(
+  { model: "seedance-2-0-fast", content: [{ type: "text", text: "a cat playing piano" }] },
+  { resume: { taskId } },
+);
+```
+
+`generateResult` accepts the same options. Resuming validates the request and rebuilds it from the same content and parameters; the built-in adapters do not resolve media sources again. An `http.poll` poll request only sees the request scope and `taskId`, so templates that read the submit response (`response`, `headers`, `submitPayload`) cannot be resumed. Adapters that answer in a single request never call `onSubmitted`; asking one to `resume` rejects with `GenerationResumeUnsupportedError` before any request is sent.
+
 ## Video generation
 
 ```ts

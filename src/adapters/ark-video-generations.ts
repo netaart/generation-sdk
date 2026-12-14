@@ -5,6 +5,7 @@ import type {
   GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationResumeInput,
   GenerationSource,
   ResolvedGenerationRequest,
 } from "../types.js";
@@ -348,8 +349,6 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
   const resolution = asString(input.parameters.resolution) ?? "720p";
   const duration = getIntegerParameter(input.parameters, "duration", 5);
   const fps = getIntegerParameter(input.parameters, "fps", 24);
-  const pollIntervalSec = getIntegerParameter(input.parameters, "poll_interval", DEFAULT_POLL_INTERVAL_SEC);
-  const maxWaitSec = getIntegerParameter(input.parameters, "max_wait", DEFAULT_MAX_WAIT_SEC);
   const generateAudio = asBoolean(input.parameters.generate_audio) ?? true;
   const returnLastFrame = asBoolean(input.parameters.return_last_frame) ?? true;
   const cameraFixed = asBoolean(input.parameters.camera_fixed) ?? false;
@@ -390,7 +389,17 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
     body: JSON.stringify(payload),
   })) as ArkCreateTaskResponse;
   const taskId = extractTaskId(task);
+  await input.context.onSubmitted?.({ taskId });
+  return pollArkTask(input, submitPath, taskId);
+}
 
+async function pollArkTask(
+  input: GenerationAdapterInput,
+  submitPath: string,
+  taskId: string,
+): Promise<GenerationContentBlock[]> {
+  const pollIntervalSec = getIntegerParameter(input.parameters, "poll_interval", DEFAULT_POLL_INTERVAL_SEC);
+  const maxWaitSec = getIntegerParameter(input.parameters, "max_wait", DEFAULT_MAX_WAIT_SEC);
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
     const rawStatus = (await requestJson(input, `${submitPath}/${encodeURIComponent(taskId)}`, {
       method: "GET",
@@ -430,5 +439,9 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
 export const arkVideoGenerationsAdapter: GenerationAdapter = Object.assign(runArkVideoGenerations, {
   validate(input: ResolvedGenerationRequest): void {
     inspectAndValidateArkInput(input);
+  },
+  resume(input: GenerationResumeInput) {
+    const submitPath = asString(input.declaration.adapter.submitPath) ?? "/v1/video/generations";
+    return pollArkTask(input, submitPath, input.taskId);
   },
 });

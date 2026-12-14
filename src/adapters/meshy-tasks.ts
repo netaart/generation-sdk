@@ -10,6 +10,7 @@ import type {
   GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationResumeInput,
   GenerationSource,
   GenerationSourceResolver,
   ResolvedGenerationRequest,
@@ -545,9 +546,11 @@ async function generateMeshyTask(input: GenerationAdapterInput): Promise<Generat
   const taskId = asString(submitted.result);
   if (!taskId)
     throw new GenerationProviderError("Meshy submit returned no task id", { body: JSON.stringify(submitted) });
+  await input.context.onSubmitted?.({ taskId });
   return pollTask(input, operation, taskId);
 }
 
 export const meshyTasksAdapter: GenerationAdapter = Object.assign(generateMeshyTask, {
   validate: validateMeshyRequest,
+  resume: (input: GenerationResumeInput) => pollTask(input, getOperation(input), input.taskId),
 });

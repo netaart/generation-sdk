@@ -1,7 +1,12 @@
 import { GenerationProviderError, GenerationTimeoutError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
-import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
+import type {
+  GenerationAdapter,
+  GenerationAdapterInput,
+  GenerationContentBlock,
+  GenerationResumeInput,
+} from "../types.js";
 import { compactObject } from "../utils.js";
 
 const REQUEST_TIMEOUT_MS = 1_860_000;
@@ -125,21 +130,25 @@ function validateResolvedUrl(value: string): void {
   }
 }
 
-export async function videoUpscaleNativeAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+async function runVideoUpscaleNative(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
   const video = input.request.content.find((block) => block.type === "video");
   if (!video || video.type !== "video") {
     throw new GenerationValidationError("video-upscale-native requires one video URL");
   }
   const videoUrl = await input.context.resolveSource(video.source);
   validateResolvedUrl(videoUrl);
-  const pollIntervalSec = DEFAULT_POLL_INTERVAL_SEC;
-  const maxWaitSec = DEFAULT_MAX_WAIT_SEC;
-
   const task = (await requestJson(input, "/v1/video/generations", {
     method: "POST",
     body: JSON.stringify({ model: input.declaration.model, video_url: videoUrl }),
   })) as TaskResponse;
   const taskId = extractTaskId(task);
+  await input.context.onSubmitted?.({ taskId });
+  return pollVideoUpscaleTask(input, taskId);
+}
+
+async function pollVideoUpscaleTask(input: GenerationAdapterInput, taskId: string): Promise<GenerationContentBlock[]> {
+  const pollIntervalSec = DEFAULT_POLL_INTERVAL_SEC;
+  const maxWaitSec = DEFAULT_MAX_WAIT_SEC;
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
     const rawStatus = (await requestJson(input, `/v1/video/generations/${encodeURIComponent(taskId)}`, {
@@ -170,3 +179,7 @@ export async function videoUpscaleNativeAdapter(input: GenerationAdapterInput): 
 
   throw new GenerationTimeoutError("Timed out waiting for video upscale", { taskId });
 }
+
+export const videoUpscaleNativeAdapter: GenerationAdapter = Object.assign(runVideoUpscaleNative, {
+  resume: (input: GenerationResumeInput) => pollVideoUpscaleTask(input, input.taskId),
+});

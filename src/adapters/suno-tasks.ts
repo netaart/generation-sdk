@@ -2,9 +2,11 @@ import { GenerationProviderError, GenerationTimeoutError, GenerationValidationEr
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type {
+  GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
   GenerationContentSpec,
+  GenerationResumeInput,
   GenerationSource,
 } from "../types.js";
 import { compactObject } from "../utils.js";
@@ -419,9 +421,9 @@ async function pollSunoTask(
   input: GenerationAdapterInput,
   operation: string,
   taskId: string,
-  pollIntervalSec: number,
-  maxWaitSec: number,
 ): Promise<GenerationContentBlock[]> {
+  const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
+  const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
     let raw: TaskResponse;
     try {
@@ -449,7 +451,7 @@ async function pollSunoTask(
   throw new GenerationTimeoutError("Timed out waiting for Suno task", { task_id: taskId, operation });
 }
 
-export async function sunoTasksAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+async function runSunoTasks(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
   const operation = getOperation(input);
   const payload = await buildPayload(input, operation);
   const config = OPERATION_PATHS[operation];
@@ -465,7 +467,10 @@ export async function sunoTasksAdapter(input: GenerationAdapterInput): Promise<G
   const taskId = extractTaskId(data);
   if (!taskId) return buildImmediateResult(operation, data, raw);
 
-  const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
-  const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
-  return pollSunoTask(input, operation, taskId, pollIntervalSec, maxWaitSec);
+  await input.context.onSubmitted?.({ taskId });
+  return pollSunoTask(input, operation, taskId);
 }
+
+export const sunoTasksAdapter: GenerationAdapter = Object.assign(runSunoTasks, {
+  resume: (input: GenerationResumeInput) => pollSunoTask(input, getOperation(input), input.taskId),
+});
