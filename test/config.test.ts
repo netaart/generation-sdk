@@ -57,6 +57,27 @@ describe("config", () => {
     }
   });
 
+  it("selects the Blender result type and requires an HTTPS project and an animation end frame", () => {
+    const client = createGenerationClient();
+    const model = "blender-render";
+    const content: GenerationContentBlock[] = [
+      { type: "3d", source: { type: "url", url: "https://example.com/scene.blend" } },
+    ];
+    const frame = client.validate({ model, content });
+    expect(frame.parameters).toEqual({ operation: "frame", first: 1 });
+    expect(frame.declaration.adapter.output).toMatchObject([{ type: "image" }]);
+    const parameters = { operation: "animation", first: 0, last: 10 };
+    const movie = client.validate({ model, content, parameters });
+    expect(movie.parameters).toEqual(parameters);
+    expect(movie.declaration.adapter.output).toMatchObject([{ type: "video" }]);
+    for (const invalid of [{ last: 10 }, { operation: "animation" }, { samples: 0 }, { first: 1.5 }]) {
+      expect(() => client.validate({ model, content, parameters: invalid })).toThrow();
+    }
+    for (const url of ["file:///scene.blend", "https://user@example.com/project.zip"]) {
+      expect(() => client.validate({ model, content: [{ type: "3d", source: { type: "url", url } }] })).toThrow();
+    }
+  });
+
   it("assigns catalog categories for published product models", async () => {
     const client = createGenerationClient({ apiKey: "test" });
     const expected = {
@@ -93,7 +114,7 @@ describe("config", () => {
         "song2",
         "suno_music_chirp_fenix",
       ],
-      "3d": ["meshy"],
+      "3d": ["blender-render", "meshy"],
       decision: ["jev-1.13.0", "jev-latest", "openai/gpt-6-luna-decisions"],
     } as const;
 

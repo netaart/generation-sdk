@@ -1,0 +1,95 @@
+schema: neta.generation.model.v1
+model: blender-render
+title: Blender Cycles
+category: 3d
+description: Render a Blender camera on GPU. Supply a packed .blend or a ZIP with scene.blend at its root and relative assets. Bake simulations and script dependencies first.
+adapter:
+  type: http.poll
+  retryable: false
+  submit:
+    path: /v1/video/generations
+    body:
+      model: $model
+      input_reference: $media.first.url
+      metadata: $parameters
+  taskId: task_id
+  poll:
+    path: /v1/video/generations/${taskId}
+    intervalSec: 3
+    maxWaitSec: 3660
+    timeoutMs: 30000
+    transientErrors:
+      maxConsecutive: 5
+    status:
+      path: data.status
+      pending: [NOT_START, SUBMITTED, QUEUED, IN_PROGRESS]
+      succeeded: [SUCCESS]
+      failed: [FAILURE, TIMEOUT]
+  output:
+    - type: image
+      url: data.result_url
+      meta:
+        task_id: $taskId
+content:
+  input:
+    - type: 3d
+      required: true
+      min: 1
+      max: 1
+      sources: [url]
+      url:
+        protocols: [https]
+        allowCredentials: false
+      description: HTTPS URL of the project, accessible for at least one hour. Maximum 16 GiB downloaded and unpacked.
+parameters:
+  operation:
+    type: string
+    optional: true
+    default: frame
+    enum: [frame, animation]
+    sdkOnly: true
+  first:
+    type: integer
+    optional: true
+    default: 1
+    min: 0
+    max: 1048574
+    description: Frame to render or first animation frame.
+  samples:
+    type: integer
+    optional: true
+    min: 1
+    max: 4096
+    description: Cycles sample limit. Defaults to the scene setting.
+operations:
+  frame:
+    description: Render one RGBA PNG.
+  animation:
+    description: Render 2 to 2400 consecutive frames as a silent H.264 MP4 at the scene frame rate.
+    parameters:
+      last:
+        type: integer
+        min: 1
+        max: 1048574
+        description: Inclusive final frame, greater than first.
+    adapter:
+      output:
+        - type: video
+          url: data.result_url
+          meta:
+            task_id: $taskId
+examples:
+  - title: Render a PNG
+    request:
+      model: blender-render
+      content:
+        - type: 3d
+          source: { type: url, url: https://example.com/scene.blend }
+      parameters: { operation: frame, first: 0, samples: 32 }
+  - title: Render an animation
+    request:
+      model: blender-render
+      content:
+        - type: 3d
+          source: { type: url, url: https://example.com/project.zip }
+      parameters: { operation: animation, first: 1, last: 240 }
