@@ -78,6 +78,29 @@ describe("config", () => {
     }
   });
 
+  it("accepts only explicitly marked Blender scripts, with or without an existing project", () => {
+    const client = createGenerationClient();
+    const model = "blender-render";
+    const text = "import bpy\nfor obj in bpy.data.objects:\n    obj.hide_render = False\n";
+    const script: GenerationContentBlock = { type: "text", text, meta: { role: "script" } };
+    const project: GenerationContentBlock = { type: "3d", source: { type: "url", url: "https://example.com/a.blend" } };
+    const assets = { "textures/a.png": "https://example.com/a.png" };
+    for (const content of [[script], [project, script]]) {
+      const request = client.validate({ model, content, parameters: { assets } });
+      expect(request.parameters.assets).toEqual(assets);
+      expect(request.request.content).toEqual(content);
+    }
+    const invalid: GenerationContentBlock[][] = [
+      [],
+      [script, script],
+      [{ type: "text", text }],
+      [{ ...script, text: "  " }],
+      [{ ...script, text: "x".repeat(262145) }],
+      [{ ...script, meta: { role: "prompt" } }],
+    ];
+    for (const content of invalid) expect(() => client.validate({ model, content })).toThrow();
+  });
+
   it("assigns catalog categories for published product models", async () => {
     const client = createGenerationClient({ apiKey: "test" });
     const expected = {
@@ -748,6 +771,7 @@ describe("config", () => {
         : {
             ...declaration,
             content: {
+              ...declaration.content,
               input: declaration.content.input.map((input) => ({
                 ...input,
                 ...(input.sources ? { sources: input.sources.filter((source) => source !== "base64") } : {}),

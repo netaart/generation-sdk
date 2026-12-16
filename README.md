@@ -849,6 +849,30 @@ const again = await client.generateResult({
 });
 ```
 
+## Blender rendering
+
+`blender-render` takes a Python scene builder, a packed `.blend` or ZIP project, or both. Send Python as one `text` block with `meta.role` set to `script`. The source runs once before rendering on a script-enabled worker, so a procedural scene can be generated without uploading a `.blend`.
+
+```ts
+import { readFile } from "node:fs/promises";
+
+const result = await client.generate({
+  model: "blender-render",
+  content: [{ type: "text", text: await readFile("scene.py", "utf8"), meta: { role: "script" } }],
+  parameters: {
+    assets: { "textures/sky.hdr": "https://example.com/sky.hdr" },
+    operation: "animation",
+    first: 1,
+    last: 120,
+    samples: 32,
+  },
+});
+```
+
+For a PNG, omit `operation` and `last`. For an MP4, `last` is inclusive (2–2400 frames). To start from an existing project, include a `3d` block with an HTTPS URL. ZIPs must contain `scene.blend` at the root. The script starts in a read-only project directory containing the supplied assets. Use relative paths and bake any changes that must survive reloading the saved scene. Only the subsequent Cycles render uses the GPU.
+
+Source is limited to 256 KiB UTF-8. `assets` accepts up to 32 distinct relative paths and public HTTPS URLs. Keep URLs accessible for an hour. The gateway and broker store the input, so keep credentials out of the source and URLs.
+
 ## 3D generation
 
 ```ts
