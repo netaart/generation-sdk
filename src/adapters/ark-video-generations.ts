@@ -1,14 +1,8 @@
 import { GenerationProviderError, GenerationTimeoutError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
-import type {
-  GenerationAdapter,
-  GenerationAdapterInput,
-  GenerationContentBlock,
-  GenerationSource,
-  ResolvedGenerationRequest,
-} from "../types.js";
-import { compactObject, getBlockMeta, providerParameters } from "../utils.js";
+import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
+import { compactObject, getBlockMeta } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
 // Keep per-request timeout comfortably above max_wait so polling controls total wait time.
@@ -47,6 +41,8 @@ type ResolvedMedia = { kind: MediaKind; url: string; role: string | undefined };
 type VisualInputMedia = InputMedia & { kind: VisualKind };
 type VisualResolvedMedia = ResolvedMedia & { kind: VisualKind };
 
+const MAX_REFERENCE_AUDIO = 3;
+
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
@@ -59,26 +55,17 @@ function asBoolean(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function resolveAdaptiveRatioModes(input: ResolvedGenerationRequest): ReadonlySet<string> | null {
-  const configured = input.declaration.adapter.adaptiveRatioModes;
-  if (Array.isArray(configured)) {
-    return new Set(configured.filter((item): item is string => typeof item === "string"));
-  }
-  if (configured === false) return null;
-  if (/seedance[-_.]?2[-_.]?5/i.test(input.declaration.model)) {
-    return new Set(["frame", "edit", "extend"]);
-  }
-  return null;
+function isSeedance25Model(model: string): boolean {
+  return /seedance[-_.]?2[-_.]?5/i.test(model);
 }
 
-function lockedRatioKind(
-  lockedModes: ReadonlySet<string>,
+function seedance25LockedRatioKind(
   mode: MediaMode | null,
   parameters: Record<string, unknown>,
   requestParameters: Record<string, unknown> | undefined,
   meta: Record<string, unknown>,
 ): "first/last-frame" | "edit" | "extend" | null {
-  if (mode === "frame" && lockedModes.has("frame")) return "first/last-frame";
+  if (mode === "frame") return "first/last-frame";
   const taskType =
     asString(requestParameters?.omni_reference_task_type) ??
     asString(parameters.omni_reference_task_type) ??
@@ -86,30 +73,23 @@ function lockedRatioKind(
     asString(requestParameters?.task_type) ??
     asString(parameters.task_type) ??
     asString(meta.task_type);
-  if (taskType === "edit" && lockedModes.has("edit")) return "edit";
-  if (taskType === "extend" && lockedModes.has("extend")) return "extend";
+  if (taskType === "edit") return "edit";
+  if (taskType === "extend") return "extend";
   return null;
 }
 
-function resolveRatio(input: ResolvedGenerationRequest, mode: MediaMode | null): string {
-  const requested = asString(input.request.parameters?.ratio);
-  const ratio = asString(input.parameters.ratio);
-  const lockedModes = resolveAdaptiveRatioModes(input);
-  const locked = lockedModes
-    ? lockedRatioKind(lockedModes, mode, input.parameters, input.request.parameters, input.meta)
-    : null;
-  if (!locked) return ratio ?? requested ?? "16:9";
-
-  const ratioSpec = input.declaration.parameters?.ratio;
-  const defaultRatio = ratioSpec?.type === "string" ? ratioSpec.default : undefined;
-  if (
-    (requested !== undefined && requested !== "adaptive" && ratio !== "adaptive") ||
-    (ratio !== undefined && ratio !== "adaptive" && ratio !== defaultRatio)
-  ) {
-    const conflictingRatio = ratio ?? requested;
-    throw new GenerationValidationError(
-      `Seedance 2.5 ${locked} tasks require ratio=adaptive, got "${conflictingRatio}"`,
-    );
+function resolveRatio(
+  model: string,
+  mode: MediaMode | null,
+  parameters: Record<string, unknown>,
+  requestParameters: Record<string, unknown> | undefined,
+  meta: Record<string, unknown>,
+): string {
+  const requested = asString(requestParameters?.ratio);
+  const locked = isSeedance25Model(model) ? seedance25LockedRatioKind(mode, parameters, requestParameters, meta) : null;
+  if (!locked) return requested ?? asString(parameters.ratio) ?? "16:9";
+  if (requested !== undefined && requested !== "adaptive") {
+    throw new GenerationValidationError(`Seedance 2.5 ${locked} tasks require ratio=adaptive, got "${requested}"`);
   }
   return "adaptive";
 }
@@ -139,11 +119,17 @@ function isVisualResolved(item: ResolvedMedia): item is VisualResolvedMedia {
   return item.kind === "image" || item.kind === "video";
 }
 
-function validateAudioRoles(audio: InputMedia[]): void {
+function validateAudioInputs(audio: InputMedia[], visual: InputMedia[]): void {
   for (const item of audio) {
     if (item.role !== "reference_audio") {
       throw new GenerationValidationError("Audio input must use meta.role reference_audio");
     }
+  }
+  if (audio.length > MAX_REFERENCE_AUDIO) {
+    throw new GenerationValidationError(`Seedance supports at most ${MAX_REFERENCE_AUDIO} reference_audio files`);
+  }
+  if (audio.length > 0 && visual.length === 0) {
+    throw new GenerationValidationError("Seedance audio input requires at least one image or video");
   }
 }
 
@@ -191,6 +177,7 @@ function classifyMedia(media: VisualInputMedia[]): MediaMode | null {
       "Cannot mix video media modes: use only plain image, first_frame/last_frame, or reference_image/reference_video",
     );
   if (hasReference) {
+    assertSingleRole(media, "reference_video", "Reference mode supports at most one reference_video");
     return "reference";
   }
   if (hasFrame) {
@@ -199,41 +186,12 @@ function classifyMedia(media: VisualInputMedia[]): MediaMode | null {
     return "frame";
   }
   if (hasPlain) {
-    if (media.length > 1) {
+    if (media.filter((item) => item.kind === "image" && !item.role).length > 1) {
       throw new GenerationValidationError("Plain image mode supports at most one image");
     }
     return "image";
   }
   return null;
-}
-
-function inspectAndValidateArkInput(input: ResolvedGenerationRequest): {
-  prompt: string;
-  inputMedia: InputMedia[];
-  mode: MediaMode | null;
-  ratio: string;
-} {
-  const prompt = mergeTextBlocks(input.declaration, input.request.content);
-  const textSpec = input.declaration.content.input.find((spec) => spec.type === "text");
-  const requiresPrompt = !textSpec || textSpec.required !== false;
-  if (!prompt && requiresPrompt) throw new GenerationValidationError("Prompt text is required");
-
-  const mediaBlocks = input.request.content.filter(
-    (block): block is Extract<GenerationContentBlock, { type: "image" | "video" | "audio" }> =>
-      block.type === "image" || block.type === "video" || block.type === "audio",
-  );
-  const inputMedia: InputMedia[] = mediaBlocks.map((block) => ({
-    kind: block.type,
-    source: block.source,
-    role: getMediaRole(block),
-  }));
-  const visualInput = inputMedia.filter(isVisualMedia);
-  const audioInput = inputMedia.filter((item) => item.kind === "audio");
-  validateAudioRoles(audioInput);
-
-  const mode = classifyMedia(visualInput);
-  const ratio = resolveRatio(input, mode);
-  return { prompt, inputMedia, mode, ratio };
 }
 
 function buildVisualContent(media: VisualResolvedMedia[], mode: Exclude<MediaMode, "image">) {
@@ -340,8 +298,25 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return response.json();
 }
 
-async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
-  const { prompt, inputMedia, mode, ratio } = inspectAndValidateArkInput(input);
+export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const prompt = mergeTextBlocks(input.declaration, input.request.content);
+  if (!prompt) throw new GenerationValidationError("Prompt text is required");
+
+  const mediaBlocks = input.request.content.filter(
+    (block): block is Extract<GenerationContentBlock, { type: "image" | "video" | "audio" }> =>
+      block.type === "image" || block.type === "video" || block.type === "audio",
+  );
+  const inputMedia: InputMedia[] = mediaBlocks.map((block) => ({
+    kind: block.type,
+    source: block.source,
+    role: getMediaRole(block),
+  }));
+  const visualInput = inputMedia.filter(isVisualMedia);
+  const audioInput = inputMedia.filter((item) => item.kind === "audio");
+  validateAudioInputs(audioInput, visualInput);
+
+  const mode = classifyMedia(visualInput);
+  const ratio = resolveRatio(input.declaration.model, mode, input.parameters, input.request.parameters, input.meta);
   const media = await resolveMedia(input, inputMedia);
   const visual = media.filter(isVisualResolved);
   const audio = media.filter((item) => item.kind === "audio");
@@ -356,24 +331,12 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
   const watermark = asBoolean(input.parameters.watermark) ?? false;
   const seed = asNumber(input.parameters.seed);
 
-  const submitPath = asString(input.declaration.adapter.submitPath) ?? "/v1/video/generations";
-  const upstreamModel = asString(input.declaration.adapter.upstreamModel) ?? input.declaration.model;
-
-  const payload: Record<string, unknown> = {
-    model: upstreamModel,
-    ...(prompt ? { prompt } : {}),
-    ...providerParameters(input, { duration }),
-  };
-  const metadata = providerParameters(input, {
-    fps,
-    generate_audio: generateAudio,
-    resolution,
-    ratio,
-    seed,
-    return_last_frame: returnLastFrame || undefined,
-    camera_fixed: cameraFixed || undefined,
-    watermark: watermark || undefined,
-  });
+  const payload: Record<string, unknown> = { model: input.declaration.model, prompt, duration };
+  const metadata: Record<string, unknown> = { fps, generate_audio: generateAudio, resolution, ratio };
+  if (seed !== undefined) metadata.seed = seed;
+  if (returnLastFrame) metadata.return_last_frame = true;
+  if (cameraFixed) metadata.camera_fixed = true;
+  if (watermark) metadata.watermark = true;
 
   if (mode === "frame" || mode === "reference") {
     metadata.content = [...buildVisualContent(visual, mode), ...buildAudioContent(audio)];
@@ -385,14 +348,14 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
   }
   payload.metadata = metadata;
 
-  const task = (await requestJson(input, submitPath, {
+  const task = (await requestJson(input, "/v1/video/generations", {
     method: "POST",
     body: JSON.stringify(payload),
   })) as ArkCreateTaskResponse;
   const taskId = extractTaskId(task);
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
-    const rawStatus = (await requestJson(input, `${submitPath}/${encodeURIComponent(taskId)}`, {
+    const rawStatus = (await requestJson(input, `/v1/video/generations/${encodeURIComponent(taskId)}`, {
       method: "GET",
     })) as ArkTaskStatusResponse;
     const status = normalizeTaskStatus(rawStatus);
@@ -426,9 +389,3 @@ async function runArkVideoGenerations(input: GenerationAdapterInput): Promise<Ge
 
   throw new GenerationTimeoutError("Timed out waiting for video generation", { taskId });
 }
-
-export const arkVideoGenerationsAdapter: GenerationAdapter = Object.assign(runArkVideoGenerations, {
-  validate(input: ResolvedGenerationRequest): void {
-    inspectAndValidateArkInput(input);
-  },
-});

@@ -3,14 +3,10 @@ export {
   audioGenerationsAdapter,
   audioSpeechAdapter,
   audioTranscriptionAdapter,
-  audioVoiceCloneAdapter,
-  audioVoiceManagementAdapter,
   builtinGenerationAdapters,
   geminiGenerateContentAdapter,
   getGenerationAdapter,
   happywanVideoGenerationsAdapter,
-  httpPollAdapter,
-  httpRequestAdapter,
   klingVideoGenerationsAdapter,
   meshyTasksAdapter,
   minimaxH3VideoGenerationsAdapter,
@@ -26,7 +22,6 @@ export * from "./errors.js";
 export * from "./export-config.js";
 export * from "./jev.js";
 export * from "./luna.js";
-export * from "./plugin.js";
 export * from "./source.js";
 export * from "./types.js";
 export * from "./validation.js";

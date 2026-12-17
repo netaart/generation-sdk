@@ -7,7 +7,7 @@ import type {
   GenerationContentBlock,
   ResolvedGenerationRequest,
 } from "../types.js";
-import { compactObject, providerParameters } from "../utils.js";
+import { compactObject } from "../utils.js";
 
 const FORMATS = new Set(["wav", "mp3", "ogg", "raw"]);
 
@@ -151,32 +151,21 @@ export function buildAudioTranscriptionPayload(input: ResolvedGenerationRequest)
       throw new GenerationValidationError("Audio transcription does not accept metadata; use parameters");
     }
   }
-  const formatSpec = input.declaration.parameters?.audio_format;
-  const allowedFormats =
-    formatSpec?.type === "string" && formatSpec.enum && formatSpec.enum.length > 0 ? new Set(formatSpec.enum) : FORMATS;
   const extension = url.pathname.split("/").at(-1)?.split(".").slice(1).at(-1)?.toLowerCase();
   const format = input.parameters.audio_format ?? extension;
-  if (typeof format !== "string" || !allowedFormats.has(format)) {
+  if (typeof format !== "string" || !FORMATS.has(format)) {
     throw new GenerationValidationError(
-      `Specify audio_format as ${[...allowedFormats].join(", ")} when the URL has no supported extension`,
+      "Specify audio_format as wav, mp3, ogg or raw when the URL has no supported extension",
     );
   }
-  const parameters = providerParameters(input);
-  const language = parameters.language;
+  const language = input.parameters.language;
   if (language !== undefined && (typeof language !== "string" || language.trim().length === 0)) {
     throw new GenerationValidationError("language must be a non-empty Volcengine language code, for example zh-CN");
   }
-  const extraParams: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(parameters)) {
-    if (val !== undefined && !["audio_format", "language", "max_wait", "poll_interval", "operation"].includes(key)) {
-      extraParams[key] = val;
-    }
-  }
   return {
-    ...extraParams,
     model: input.declaration.model,
     audio_url: url.href,
-    ...(formatSpec?.sdkOnly ? {} : { audio_format: format }),
+    audio_format: format,
     ...(language !== undefined ? { language } : {}),
     response_format: "verbose_json",
   };
