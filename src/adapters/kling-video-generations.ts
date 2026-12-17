@@ -1,7 +1,12 @@
 import { GenerationProviderError, GenerationTimeoutError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
-import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
+import type {
+  GenerationAdapterInput,
+  GenerationContentBlock,
+  GenerationPrepareInput,
+  GenerationSource,
+} from "../types.js";
 import { compactObject, getBlockMeta, providerMeta } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -149,12 +154,12 @@ function getImageRole(block: Extract<GenerationContentBlock, { type: "image" }>)
   return typeof role === "string" && role.trim() ? role.trim() : undefined;
 }
 
-async function resolveKlingImageSource(input: GenerationAdapterInput, source: GenerationSource): Promise<string> {
+async function resolveKlingImageSource(input: GenerationPrepareInput, source: GenerationSource): Promise<string> {
   if (source.type === "base64") return source.data;
   return input.context.resolveSource(source);
 }
 
-async function resolveImages(input: GenerationAdapterInput): Promise<ResolvedImage[]> {
+async function resolveImages(input: GenerationPrepareInput): Promise<ResolvedImage[]> {
   const imageBlocks = input.request.content.filter(
     (block): block is Extract<GenerationContentBlock, { type: "image" }> => block.type === "image",
   );
@@ -204,14 +209,14 @@ function buildMultiImageList(images: ResolvedImage[]): MultiImageReference[] {
   return images.map((image) => ({ image: image.url }));
 }
 
-function resolveKlingModel(input: GenerationAdapterInput) {
+function resolveKlingModel(input: GenerationPrepareInput) {
   const model = KLING_MODELS[input.declaration.model];
   if (!model) throw new GenerationValidationError(`Unsupported Kling generation model: ${input.declaration.model}`);
   return model;
 }
 
 function buildPayload(
-  input: GenerationAdapterInput,
+  input: GenerationPrepareInput,
   model: (typeof KLING_MODELS)[string],
   prompt: string,
   images: ResolvedImage[],
@@ -325,7 +330,7 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return parsed;
 }
 
-export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+klingVideoGenerationsAdapter.prepare = async (input: GenerationPrepareInput) => {
   const model = resolveKlingModel(input);
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   const images = await resolveImages(input);
@@ -342,16 +347,21 @@ export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput
     throw new GenerationValidationError("Multi-image input is required");
   }
 
-  const task = (await requestJson(input, model.submitPath, {
+  return { path: model.submitPath, payload: buildPayload(input, model, prompt, images) };
+};
+
+export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload } = await klingVideoGenerationsAdapter.prepare(input);
+  const task = (await requestJson(input, path, {
     method: "POST",
-    body: JSON.stringify(buildPayload(input, model, prompt, images)),
+    body: JSON.stringify(payload),
   })) as CreateTaskResponse;
   const taskId = extractTaskId(task);
   const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
   const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
-    const rawStatus = (await requestJson(input, `${model.submitPath}/${encodeURIComponent(taskId)}`, {
+    const rawStatus = (await requestJson(input, `${path}/${encodeURIComponent(taskId)}`, {
       method: "GET",
     })) as TaskStatusResponse;
     const status = extractStatus(rawStatus);

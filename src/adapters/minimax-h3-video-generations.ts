@@ -4,6 +4,7 @@ import { taskPollTicks } from "../task-poll.js";
 import type {
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationPrepareInput,
   GenerationSource,
   GenerationSourceResolver,
   ResolvedGenerationRequest,
@@ -281,14 +282,19 @@ export async function buildH3CreatePayload(input: ResolvedGenerationRequest, res
   };
 }
 
+minimaxH3VideoGenerationsAdapter.prepare = async (input: GenerationPrepareInput) => ({
+  path: "/v1/video/generations",
+  payload: await buildH3CreatePayload(input, input.context.resolveSource),
+});
+
 export async function minimaxH3VideoGenerationsAdapter(
   input: GenerationAdapterInput,
 ): Promise<GenerationContentBlock[]> {
-  const payload = await buildH3CreatePayload(input, input.context.resolveSource);
+  const { path, payload } = await minimaxH3VideoGenerationsAdapter.prepare(input);
   const pollIntervalSec = Math.max(1, asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC));
   const maxWaitSec = Math.max(30, asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC));
 
-  const task = (await requestJson(input, "/v1/video/generations", {
+  const task = (await requestJson(input, path, {
     method: "POST",
     body: JSON.stringify(payload),
   })) as H3CreateResponse;

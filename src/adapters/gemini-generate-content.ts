@@ -1,6 +1,6 @@
 import { GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
-import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
+import type { GenerationAdapterInput, GenerationContentBlock, GenerationPrepareInput } from "../types.js";
 import { compactArray, compactObject } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -42,7 +42,7 @@ function isHttpUrl(value: string): boolean {
 }
 
 async function imageBlockToGeminiPart(
-  input: GenerationAdapterInput,
+  input: GenerationPrepareInput,
   block: Extract<GenerationContentBlock, { type: "image" }>,
 ): Promise<GeminiPart> {
   if (block.source.type === "base64") {
@@ -131,7 +131,7 @@ function appendGeminiPartOutput(output: GenerationContentBlock[], part: GeminiRe
   appendGeminiFileDataOutput(output, part.fileData);
 }
 
-export async function geminiGenerateContentAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+geminiGenerateContentAdapter.prepare = async (input: GenerationPrepareInput) => {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   if (!prompt) throw new GenerationValidationError("Prompt text is required");
 
@@ -156,9 +156,14 @@ export async function geminiGenerateContentAdapter(input: GenerationAdapterInput
     generationConfig,
   };
 
+  return { path: `/v1beta/models/${encodeURIComponent(input.declaration.model)}:generateContent`, payload };
+};
+
+export async function geminiGenerateContentAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload } = await geminiGenerateContentAdapter.prepare(input);
   const response = await fetchWithTimeout(
     input.context.fetch,
-    joinUrl(input.context.baseUrl, `/v1beta/models/${encodeURIComponent(input.declaration.model)}:generateContent`),
+    joinUrl(input.context.baseUrl, path),
     {
       method: "POST",
       headers: {
