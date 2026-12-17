@@ -11,13 +11,7 @@ import type {
   TypeSafeClientConfig,
 } from "@typesafe-ai/sdk";
 
-export const MODEL_SCHEMA_V1 = "neta.generation.model.v1" as const;
-export const MODEL_SCHEMA_V2 = "neta.generation.model.v2" as const;
-export const MODEL_SCHEMA = MODEL_SCHEMA_V1;
-
-export const SUPPORTED_MODEL_SCHEMAS = [MODEL_SCHEMA_V1, MODEL_SCHEMA_V2] as const;
-
-export type GenerationModelSchema = (typeof SUPPORTED_MODEL_SCHEMAS)[number];
+export const MODEL_SCHEMA = "neta.generation.model.v1" as const;
 
 export const GENERATION_MODEL_CATEGORIES = ["image", "video", "audio", "3d", "decision"] as const;
 
@@ -68,97 +62,18 @@ export type DecisionsResultWithMetadata = {
   cost?: number;
 };
 
-export type GenerationNumericRangeSpec = {
-  min?: number;
-  max?: number;
-};
-
-/**
- * validate() checks maxBytes by computing the byte size from inline base64 text and formats from its declared mediaType.
- * width, height, pixels, aspectRatio, fps, duration and totalDuration describe catalog and provider constraints,
- * as do the size and format of remote media. Validation neither downloads URLs nor decodes media streams.
- */
-export type GenerationMediaConstraintSpec = {
-  formats?: string[];
-  maxBytes?: number;
-  width?: GenerationNumericRangeSpec;
-  height?: GenerationNumericRangeSpec;
-  aspectRatio?: GenerationNumericRangeSpec;
-  pixels?: GenerationNumericRangeSpec;
-  fps?: GenerationNumericRangeSpec;
-  duration?: GenerationNumericRangeSpec;
-  totalDuration?: GenerationNumericRangeSpec;
-};
-
-export type GenerationUrlConstraintSpec = {
-  protocols?: string[];
-  allowCredentials?: boolean;
-};
-
-export type GenerationBlockMetaSpec = {
-  fields?: Record<string, GenerationParameterSpec>;
-  allowUnknown?: boolean;
-};
-
-export type GenerationRoleCountSpec = {
-  min?: number;
-  max?: number;
-};
-
-export type GenerationRoleContentSpec = {
-  required?: boolean;
-  min?: number;
-  max?: number;
-  sources?: Array<GenerationSource["type"]>;
-  url?: GenerationUrlConstraintSpec;
-  trim?: boolean;
-  nonEmpty?: boolean;
-  minChars?: number;
-  maxChars?: number;
-  minCodePoints?: number;
-  maxCodePoints?: number;
-  blockMeta?: GenerationBlockMetaSpec;
-  description?: string;
-};
-
 export type GenerationContentSpec = {
   type: GenerationContentBlock["type"];
   required?: boolean;
   min?: number;
   max?: number;
   sources?: Array<GenerationSource["type"]>;
-  url?: GenerationUrlConstraintSpec;
   roles?: string[];
   roleRequired?: boolean;
-  roleCounts?: Record<string, GenerationRoleCountSpec>;
-  roleSpecs?: Record<string, GenerationRoleContentSpec>;
-  /** Require at least one block of any listed content type when this content type is present. */
-  requires?: Array<GenerationContentBlock["type"]>;
-  media?: GenerationMediaConstraintSpec;
-  blockMeta?: GenerationBlockMetaSpec;
   merge?: "newline" | "space" | "concat";
-  trim?: boolean;
-  nonEmpty?: boolean;
-  /** Minimum length of each text block, counted in UTF-16 code units (JavaScript `String.length`). */
-  minChars?: number;
   /** Maximum length of each text block, counted in UTF-16 code units (JavaScript `String.length`). */
   maxChars?: number;
-  /** Minimum length of each text block, counted in Unicode code points. */
-  minCodePoints?: number;
-  /** Maximum length of each text block, counted in Unicode code points. */
-  maxCodePoints?: number;
   meta?: Record<string, unknown>;
-  description?: string;
-};
-
-export type GenerationOutputContentSpec = {
-  type: GenerationContentBlock["type"];
-  optional?: boolean;
-  min?: number;
-  max?: number;
-  sources?: Array<GenerationSource["type"]>;
-  roles?: string[];
-  meta?: string[] | Record<string, GenerationParameterSpec>;
   description?: string;
 };
 
@@ -167,10 +82,6 @@ export type GenerationDimensionsSpec = {
   min?: number;
   max?: number;
   multipleOf?: number;
-  /** Additional literal tokens accepted alongside WIDTHxHEIGHT, such as "auto" or "1K". */
-  allow?: string[];
-  pixels?: GenerationNumericRangeSpec;
-  aspectRatio?: GenerationNumericRangeSpec;
 };
 
 export type GenerationParameterSpec =
@@ -179,14 +90,7 @@ export type GenerationParameterSpec =
       optional?: boolean;
       default?: string;
       enum?: string[];
-      pattern?: string;
-      minLength?: number;
-      maxLength?: number;
-      maxBytes?: number;
-      trim?: boolean;
-      nonEmpty?: boolean;
       dimensions?: GenerationDimensionsSpec;
-      sdkOnly?: boolean;
       description?: string;
       examples?: string[];
     }
@@ -198,10 +102,6 @@ export type GenerationParameterSpec =
       max?: number;
       /** Values must be whole multiples of this step, for example 0.5. */
       multipleOf?: number;
-      ranges?: Array<{ min: number; max: number }>;
-      values?: number[];
-      disallow?: number[];
-      sdkOnly?: boolean;
       description?: string;
       examples?: number[];
     }
@@ -212,10 +112,6 @@ export type GenerationParameterSpec =
       min?: number;
       max?: number;
       multipleOf?: number;
-      ranges?: Array<{ min: number; max: number }>;
-      values?: number[];
-      disallow?: number[];
-      sdkOnly?: boolean;
       description?: string;
       examples?: number[];
     }
@@ -223,8 +119,6 @@ export type GenerationParameterSpec =
       type: "boolean";
       optional?: boolean;
       default?: boolean;
-      const?: boolean;
-      sdkOnly?: boolean;
       description?: string;
       examples?: boolean[];
     }
@@ -232,17 +126,12 @@ export type GenerationParameterSpec =
       type: "object";
       optional?: boolean;
       default?: Record<string, unknown>;
-      properties?: Record<string, GenerationParameterSpec>;
-      required?: string[];
-      allowUnknown?: boolean;
-      sdkOnly?: boolean;
       description?: string;
-      examples?: Array<Record<string, unknown>>;
     }
   | {
       type: "array";
       optional?: boolean;
-      default?: Array<string | number | Record<string, unknown>>;
+      default?: Array<string | number>;
       items: GenerationArrayItemSpec;
       /** Minimum item count. */
       min?: number;
@@ -250,30 +139,13 @@ export type GenerationParameterSpec =
       max?: number;
       /** Items must not repeat. */
       unique?: boolean;
-      sdkOnly?: boolean;
       description?: string;
-      examples?: Array<Array<string | number | Record<string, unknown>>>;
+      examples?: Array<Array<string | number>>;
     };
 
 export type GenerationArrayItemSpec =
-  | {
-      type: "string";
-      enum?: string[];
-      pattern?: string;
-      minLength?: number;
-      maxLength?: number;
-      maxBytes?: number;
-      trim?: boolean;
-      nonEmpty?: boolean;
-    }
-  | { type: "integer"; min?: number; max?: number; multipleOf?: number }
-  | { type: "number"; min?: number; max?: number; multipleOf?: number }
-  | {
-      type: "object";
-      properties?: Record<string, GenerationParameterSpec>;
-      required?: string[];
-      allowUnknown?: boolean;
-    };
+  | { type: "string"; enum?: string[] }
+  | { type: "integer"; min?: number; max?: number };
 
 export type GenerationMetaFieldSpec = GenerationParameterSpec;
 
@@ -286,181 +158,22 @@ export type GenerationMetaTaskVariantSpec = {
 
 export type GenerationMetaSpec = {
   fields?: Record<string, GenerationMetaFieldSpec>;
-  allowUnknown?: boolean;
-  disallowBlockMeta?: boolean;
   taskField?: string;
   taskVariants?: Record<string, GenerationMetaTaskVariantSpec>;
 };
 
-export type GenerationFieldConditionSpec = {
-  field: string;
-  equals?: unknown;
-  notEquals?: unknown;
-  in?: unknown[];
-  notIn?: unknown[];
-  present?: boolean;
-  absent?: boolean;
-  nonEmpty?: boolean;
-  min?: number;
-  max?: number;
-  equalsField?: string;
-};
-
-export type GenerationContentCountConditionSpec = {
-  contentCount: {
-    type?: GenerationContentBlock["type"] | Array<GenerationContentBlock["type"]>;
-    role?: string;
-    roles?: string[];
-    hasRole?: boolean;
-    min?: number;
-    max?: number;
-    equals?: number;
-  };
-};
-
-export type GenerationBlockMetaConditionSpec = {
-  blockMeta: {
-    type?: GenerationContentBlock["type"];
-    role?: string;
-    roles?: string[];
-    key: string;
-    present?: boolean;
-    absent?: boolean;
-    nonEmpty?: boolean;
-    equals?: unknown;
-    equalsField?: string;
-  };
-};
-
-export type GenerationRuleCondition =
-  | { all: GenerationRuleCondition[] }
-  | { any: GenerationRuleCondition[] }
-  | { not: GenerationRuleCondition }
-  | GenerationFieldConditionSpec
-  | GenerationContentCountConditionSpec
-  | GenerationBlockMetaConditionSpec;
-
-export type GenerationRuleSpec = {
-  when?: GenerationRuleCondition;
-  require?: GenerationRuleCondition;
-  forbid?: GenerationRuleCondition;
-  /** Fill target fields (`parameters.<key>` or `meta.<key>`) only when the caller did not supply them. */
-  defaults?: Record<string, unknown>;
-  /** Overwrite target fields (`parameters.<key>` or `meta.<key>`) when `when` matches. */
-  set?: Record<string, unknown>;
-  message?: string;
-};
-
-export type GenerationValidatorRef =
-  | string
-  | {
-      type: string;
-      options?: Record<string, unknown>;
-    };
-
-export type GenerationOutputBlockExtractorSpec = {
-  type?: GenerationContentBlock["type"];
-  forEach?: string;
-  extract?: GenerationOutputBlockExtractorSpec[];
-  url?: string | string[];
-  base64?: string | string[];
-  mediaType?: string | string[];
-  text?: string | string[];
-  json?: string | string[];
-  trimCheck?: boolean;
-  optional?: boolean;
-  required?: boolean;
-  missingMessage?: string;
-  meta?: Record<string, unknown>;
-};
-
-export type GenerationHttpRequestSpec = {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  path: string;
-  query?: Record<string, unknown>;
-  headers?: Record<string, string>;
-  encoding?: "json" | "multipart";
-  body?: unknown;
-  timeoutMs?: number;
-  timeoutParam?: string;
-  redirect?: RequestRedirect;
-};
-
-export type GenerationHttpResponseCheckSpec = {
-  format?: "json" | "binary" | "auto";
-  expect?: GenerationRuleCondition;
-  errorMessage?: string | string[];
-  noOutputMessage?: string;
-};
-
-export type GenerationHttpPollSpec = {
-  method?: "GET" | "POST";
-  path: string;
-  query?: Record<string, unknown>;
-  headers?: Record<string, string>;
-  body?: unknown;
-  timeoutMs?: number;
-  response?: GenerationHttpResponseCheckSpec;
-  intervalSec?: number | { param: string; default: number };
-  maxWaitSec?: number | null | { param: string; default: number };
-  transientErrors?: {
-    retryStatuses?: number[];
-    retryTransport?: boolean;
-    maxConsecutive?: number;
-  };
-  status: {
-    path: string | string[];
-    succeeded?: string[];
-    failed?: string[];
-    pending?: string[];
-    unknownMessage?: string;
-  };
-  errorMessage?: string | string[];
-};
-
-export type GenerationHttpRequestAdapterConfig = {
-  type: "http.request";
-  upstreamModel?: string;
-  routingModel?: string;
-  retryable?: boolean;
-  request: GenerationHttpRequestSpec;
-  response?: GenerationHttpResponseCheckSpec;
-  output: GenerationOutputBlockExtractorSpec[];
-};
-
-export type GenerationHttpPollAdapterConfig = {
-  type: "http.poll";
-  upstreamModel?: string;
-  routingModel?: string;
-  retryable?: boolean;
-  allowImmediateOutput?: boolean;
-  submit: GenerationHttpRequestSpec;
-  taskId: string | string[];
-  missingTaskIdMessage?: string;
-  poll: GenerationHttpPollSpec;
-  response?: GenerationHttpResponseCheckSpec;
-  output: GenerationOutputBlockExtractorSpec[];
-};
-
-/** One function of a model: the content inputs, parameters, rules, and adapter overrides it adds to the model's own. */
+/** One function of a model: the content inputs and parameters it adds to the model's own. */
 export type GenerationOperationSpec = {
   title?: string;
   description?: string;
   content?: {
     input: GenerationContentSpec[];
-    output?: GenerationOutputContentSpec[];
-    maxMedia?: number;
-    minTotal?: number;
   };
   parameters?: Record<string, GenerationParameterSpec>;
-  meta?: GenerationMetaSpec;
-  rules?: GenerationRuleSpec[];
-  validators?: GenerationValidatorRef[];
-  adapter?: Record<string, unknown>;
 };
 
 export type GenerationModelDeclaration = {
-  schema: GenerationModelSchema;
+  schema: typeof MODEL_SCHEMA;
   model: string;
   title?: string;
   /** Product catalog class. */
@@ -476,9 +189,6 @@ export type GenerationModelDeclaration = {
   } & Record<string, unknown>;
   content: {
     input: GenerationContentSpec[];
-    output?: GenerationOutputContentSpec[];
-    maxMedia?: number;
-    minTotal?: number;
   };
   parameters?: Record<string, GenerationParameterSpec>;
   /**
@@ -487,10 +197,6 @@ export type GenerationModelDeclaration = {
    */
   operations?: Record<string, GenerationOperationSpec>;
   meta?: GenerationMetaSpec;
-  /** Declarative cross-field validation and parameter normalization rules. */
-  rules?: GenerationRuleSpec[];
-  /** Optional named validator hooks provided by registered plugins. */
-  validators?: GenerationValidatorRef[];
   examples?: Array<{
     title?: string;
     request: GenerateRequest;
@@ -506,8 +212,6 @@ export type GenerationModelDeclaration = {
     request: DecisionsRequest;
   }>;
 };
-
-export type PublicGenerationModelDeclaration = Omit<GenerationModelDeclaration, "adapter">;
 
 export type GenerateRequest = {
   model: string;
@@ -579,21 +283,6 @@ export type GenerationAdapter = ((input: GenerationAdapterInput) => Promise<Gene
   validate?: (input: ResolvedGenerationRequest) => void;
 };
 
-export type GenerationCustomValidator = (input: ResolvedGenerationRequest, options?: Record<string, unknown>) => void;
-
-export type GenerationAdapterPreset = (
-  adapterConfig: Record<string, unknown>,
-  declaration: GenerationModelDeclaration,
-) => GenerationHttpRequestAdapterConfig | GenerationHttpPollAdapterConfig;
-
-export type GenerationPlugin = {
-  name: string;
-  adapters?: Record<string, GenerationAdapter>;
-  presets?: Record<string, GenerationAdapterPreset>;
-  validators?: Record<string, GenerationCustomValidator>;
-  sourceResolver?: GenerationSourceResolver;
-};
-
 export type CreateGenerationClientOptions = {
   apiKey?: string;
   baseUrl?: string;
@@ -602,7 +291,6 @@ export type CreateGenerationClientOptions = {
   fetch?: typeof fetch;
   sourceResolver?: GenerationSourceResolver;
   adapters?: Record<string, GenerationAdapter>;
-  plugins?: GenerationPlugin[];
   debug?: boolean | GenerationDebugOptions;
   /** Official TypeSafe SDK settings. Uses apiKey and fetch from this generation client. */
   systemOne?: Omit<TypeSafeClientConfig, "apiKey" | "fetch">;
