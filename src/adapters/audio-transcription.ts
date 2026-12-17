@@ -13,6 +13,12 @@ const FORMATS = new Set(["wav", "mp3", "ogg", "raw"]);
 
 type TranscriptSegment = { start: number; end: number; text: string };
 
+type AudioTranscriptionErrorOptions = {
+  status?: number;
+  body?: string;
+  details?: Record<string, unknown>;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -68,19 +74,27 @@ export function buildAudioTranscriptionPayload(input: ResolvedGenerationRequest)
   };
 }
 
-export function parseAudioTranscriptionResponse(raw: unknown): GenerationContentBlock {
+export function parseAudioTranscriptionResponse(
+  raw: unknown,
+  errorOptions?: AudioTranscriptionErrorOptions,
+): GenerationContentBlock {
   if (
     !isRecord(raw) ||
-    typeof raw.text !== "string" ||
+    (raw.text !== undefined && typeof raw.text !== "string") ||
     typeof raw.duration !== "number" ||
     !Number.isFinite(raw.duration) ||
-    raw.duration <= 0
+    raw.duration < 0
   ) {
-    throw new GenerationProviderError("Audio transcription response requires text and a positive duration");
+    throw new GenerationProviderError(
+      "Audio transcription response requires text and a non-negative duration",
+      errorOptions,
+    );
   }
   const segments: TranscriptSegment[] = [];
   if (raw.segments !== undefined) {
-    if (!Array.isArray(raw.segments)) throw new GenerationProviderError("Invalid transcription segments");
+    if (!Array.isArray(raw.segments)) {
+      throw new GenerationProviderError("Invalid transcription segments", errorOptions);
+    }
     for (const segment of raw.segments) {
       if (
         !isRecord(segment) ||
@@ -92,12 +106,25 @@ export function parseAudioTranscriptionResponse(raw: unknown): GenerationContent
         !Number.isFinite(segment.end) ||
         segment.end < segment.start
       ) {
-        throw new GenerationProviderError("Invalid transcription segment text or timestamps");
+        throw new GenerationProviderError("Invalid transcription segment text or timestamps", errorOptions);
       }
       segments.push({ start: segment.start, end: segment.end, text: segment.text });
     }
   }
-  return { type: "text", text: raw.text, meta: { duration: raw.duration, segments } };
+  if (raw.text === undefined && segments.length > 0) {
+    throw new GenerationProviderError(
+      "Audio transcription response requires text when segments are present",
+      errorOptions,
+    );
+  }
+  const text = raw.text ?? "";
+  if (raw.duration === 0 && (text.length > 0 || segments.length > 0)) {
+    throw new GenerationProviderError(
+      "Audio transcription response with non-empty transcript requires a positive duration",
+      errorOptions,
+    );
+  }
+  return { type: "text", text, meta: { duration: raw.duration, segments } };
 }
 
 async function generateAudioTranscription(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
@@ -132,7 +159,7 @@ async function generateAudioTranscription(input: GenerationAdapterInput): Promis
       details,
     });
   }
-  return [parseAudioTranscriptionResponse(raw)];
+  return [parseAudioTranscriptionResponse(raw, { status: response.status, body, details })];
 }
 
 export const audioTranscriptionAdapter: GenerationAdapter = Object.assign(generateAudioTranscription, {

@@ -7,6 +7,7 @@ import {
   createGenerationClient,
   type GenerateRequest,
   type GenerationContentBlock,
+  GenerationProviderError,
   GenerationValidationError,
 } from "../../src/index.js";
 
@@ -113,17 +114,52 @@ describe("audio transcription", () => {
       text: "",
       meta: { duration: 1, segments: [] },
     });
+    expect(parseAudioTranscriptionResponse({ text: "", duration: 0, segments: [] })).toEqual({
+      type: "text",
+      text: "",
+      meta: { duration: 0, segments: [] },
+    });
+    expect(parseAudioTranscriptionResponse({ task: "transcribe", duration: 29.27 })).toEqual({
+      type: "text",
+      text: "",
+      meta: { duration: 29.27, segments: [] },
+    });
   });
 
   it.each([
     {},
     { text: "hello" },
+    { text: "" },
+    { text: 123, duration: 1 },
     { text: "hello", duration: 0 },
+    { text: "", duration: -1 },
     { text: "hello", duration: Number.NaN },
+    { duration: 10, segments: [{ text: "hello", start: 0, end: 1 }] },
     { text: "hello", duration: 1, segments: {} },
     { text: "hello", duration: 1, segments: [{ text: "hello", start: -1, end: 1 }] },
     { text: "hello", duration: 1, segments: [{ text: "hello", start: 1, end: 0 }] },
   ])("rejects malformed response %j", (response) => {
     expect(() => parseAudioTranscriptionResponse(response)).toThrow();
+  });
+
+  it("attaches HTTP status, raw body, and requestId when upstream JSON fails schema validation", async () => {
+    const rawBody = JSON.stringify({ text: "hello" });
+    const mockFetch: typeof fetch = async () =>
+      new Response(rawBody, {
+        status: 200,
+        headers: { "content-type": "application/json", "x-oneapi-request-id": "req-39307274" },
+      });
+    const authedClient = createGenerationClient({ apiKey: "test-key", fetch: mockFetch });
+    let caught: unknown;
+    try {
+      await authedClient.generateResult(request());
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(GenerationProviderError);
+    const providerError = caught as GenerationProviderError;
+    expect(providerError.status).toBe(200);
+    expect(providerError.body).toBe(rawBody);
+    expect(providerError.details).toEqual({ requestId: "req-39307274" });
   });
 });
