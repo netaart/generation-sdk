@@ -1,7 +1,13 @@
 import { GenerationProviderError, GenerationTimeoutError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
-import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
+import type {
+  GenerationAdapter,
+  GenerationAdapterInput,
+  GenerationContentBlock,
+  GenerationResumeInput,
+  GenerationSource,
+} from "../types.js";
 import { compactObject, getBlockMeta, providerMeta, providerParameters } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -380,7 +386,7 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return parsed;
 }
 
-export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+async function runKlingVideoGenerations(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
   const model = resolveKlingModel(input);
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   const images = await resolveImages(input);
@@ -402,6 +408,15 @@ export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput
     body: JSON.stringify(buildPayload(input, model, prompt, images)),
   })) as CreateTaskResponse;
   const taskId = extractTaskId(task);
+  await input.context.onSubmitted?.({ taskId });
+  return pollKlingTask(input, model, taskId);
+}
+
+async function pollKlingTask(
+  input: GenerationAdapterInput,
+  model: KlingAdapterConfig,
+  taskId: string,
+): Promise<GenerationContentBlock[]> {
   const pollIntervalSec = asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC);
   const maxWaitSec = asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC);
   const pollPrefix = model.pollPathPrefix ?? model.submitPath;
@@ -435,3 +450,7 @@ export async function klingVideoGenerationsAdapter(input: GenerationAdapterInput
 
   throw new GenerationTimeoutError("Timed out waiting for Kling video generation", { taskId });
 }
+
+export const klingVideoGenerationsAdapter: GenerationAdapter = Object.assign(runKlingVideoGenerations, {
+  resume: (input: GenerationResumeInput) => pollKlingTask(input, resolveKlingModel(input), input.taskId),
+});

@@ -10,7 +10,7 @@ import {
   writeGenerationModelDeclaration,
   writeGenerationModelDeclarations,
 } from "./config.js";
-import { GenerationConfigError } from "./errors.js";
+import { GenerationConfigError, GenerationResumeUnsupportedError } from "./errors.js";
 import { createDebugFetch, joinUrl } from "./http.js";
 import { loadGenerationPlugins, resolveGenerationPlugins } from "./plugin.js";
 import {
@@ -22,6 +22,7 @@ import {
 import { defaultGenerationSourceResolver } from "./source.js";
 import type {
   CreateGenerationClientOptions,
+  GenerateOptions,
   GenerateRequest,
   GenerationClientWithResult,
   GenerationDebugConfig,
@@ -216,20 +217,29 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
     return { ...resolved, request: cloneJson(request) };
   }
 
-  async function runAdapter(request: GenerateRequest, fetch: typeof globalThis.fetch) {
+  async function runAdapter(
+    request: GenerateRequest,
+    fetch: typeof globalThis.fetch,
+    generateOptions: GenerateOptions = {},
+  ) {
     const resolved = validateRequest(request);
     const apiKey = request.apiKey ?? options.apiKey;
     if (!apiKey) throw new GenerationConfigError("apiKey is required");
-    const adapter = getGenerationAdapter(resolved.declaration.adapter.type, resolvedAdapters);
-    return adapter({
+    const { type: adapterType } = resolved.declaration.adapter;
+    const adapter = getGenerationAdapter(adapterType, resolvedAdapters);
+    const input = {
       ...resolved,
       context: {
         apiKey,
         baseUrl: request.baseUrl ?? options.baseUrl ?? DEFAULT_BASE_URL,
         fetch,
         resolveSource: resolvedSourceResolver,
+        ...(generateOptions.onSubmitted ? { onSubmitted: generateOptions.onSubmitted } : {}),
       },
-    });
+    };
+    if (!generateOptions.resume) return adapter(input);
+    if (!adapter.resume) throw new GenerationResumeUnsupportedError(adapterType);
+    return adapter.resume({ ...input, taskId: generateOptions.resume.taskId });
   }
 
   function requireDecisionModel(model: string, entryPoint: DecisionEntryPoint): void {
@@ -289,11 +299,11 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
       return validateRequest(request);
     },
 
-    async generate(request: GenerateRequest) {
-      return runAdapter(request, adapterFetch);
+    async generate(request: GenerateRequest, generateOptions?: GenerateOptions) {
+      return runAdapter(request, adapterFetch, generateOptions);
     },
 
-    async generateResult(request: GenerateRequest): Promise<GenerationResult> {
+    async generateResult(request: GenerateRequest, generateOptions: GenerateOptions = {}): Promise<GenerationResult> {
       let capturedFields: GenerationResultFields | undefined;
       let capturedBodyRequestId: string | undefined;
       let capturedRequestId: string | undefined;
@@ -306,7 +316,7 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
         const requestId = capturedBodyRequestId ?? capturedRequestId ?? capturedOneApiRequestId;
         if (requestId) capturedFields = { ...capturedFields, requestId };
       });
-      const content = await runAdapter(request, captureFetch);
+      const content = await runAdapter(request, captureFetch, generateOptions);
       return { content, ...(capturedFields ?? {}) };
     },
 

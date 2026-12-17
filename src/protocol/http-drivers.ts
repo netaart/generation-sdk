@@ -1,6 +1,7 @@
 import {
   GenerationError,
   GenerationProviderError,
+  GenerationResumeUnsupportedError,
   GenerationTimeoutError,
   GenerationTransportError,
 } from "../errors.js";
@@ -15,6 +16,7 @@ import type {
   GenerationHttpRequestAdapterConfig,
   GenerationHttpRequestSpec,
   GenerationHttpResponseCheckSpec,
+  GenerationResumeInput,
 } from "../types.js";
 import { compactObject } from "../utils.js";
 import { evaluateRuleCondition } from "../validation.js";
@@ -301,7 +303,21 @@ export async function executeHttpPollConfig(
       );
     }
 
+    await input.context.onSubmitted?.({ taskId });
     return await pollForOutput(input, config, { ...taskScope, taskId });
+  } catch (error) {
+    throw wrapNonRetryableError(error, config.retryable);
+  }
+}
+
+/** Waits for a task from an earlier submit; poll templates only see the request scope and the task ID. */
+export async function resumeHttpPollConfig(
+  input: GenerationResumeInput,
+  config: GenerationHttpPollAdapterConfig,
+): Promise<GenerationContentBlock[]> {
+  try {
+    const baseScope = await buildProtocolScope(input, config);
+    return await pollForOutput(input, config, { ...baseScope, taskId: input.taskId });
   } catch (error) {
     throw wrapNonRetryableError(error, config.retryable);
   }
@@ -419,14 +435,29 @@ export const httpRequestAdapter: GenerationAdapter = async (input) => {
   return executeHttpRequestConfig(input, input.declaration.adapter as unknown as GenerationHttpRequestAdapterConfig);
 };
 
-export const httpPollAdapter: GenerationAdapter = async (input) => {
-  return executeHttpPollConfig(input, input.declaration.adapter as unknown as GenerationHttpPollAdapterConfig);
-};
+const pollConfigOf = (input: GenerationAdapterInput) =>
+  input.declaration.adapter as unknown as GenerationHttpPollAdapterConfig;
+
+export const httpPollAdapter: GenerationAdapter = Object.assign(
+  async (input: GenerationAdapterInput) => executeHttpPollConfig(input, pollConfigOf(input)),
+  { resume: (input: GenerationResumeInput) => resumeHttpPollConfig(input, pollConfigOf(input)) },
+);
 
 export function createAdapterFromPreset(preset: GenerationAdapterPreset): GenerationAdapter {
-  return async (input) => {
-    const config = preset(input.declaration.adapter, input.declaration);
-    if (config.type === "http.request") return executeHttpRequestConfig(input, config);
-    return executeHttpPollConfig(input, config);
-  };
+  const configOf = (input: GenerationAdapterInput) => preset(input.declaration.adapter, input.declaration);
+  return Object.assign(
+    async (input: GenerationAdapterInput) => {
+      const config = configOf(input);
+      return config.type === "http.request"
+        ? executeHttpRequestConfig(input, config)
+        : executeHttpPollConfig(input, config);
+    },
+    {
+      resume: async (input: GenerationResumeInput) => {
+        const config = configOf(input);
+        if (config.type === "http.request") throw new GenerationResumeUnsupportedError("http.request");
+        return resumeHttpPollConfig(input, config);
+      },
+    },
+  );
 }

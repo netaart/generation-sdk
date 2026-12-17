@@ -2,8 +2,10 @@ import { GenerationProviderError, GenerationTimeoutError, GenerationValidationEr
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
 import type {
+  GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationResumeInput,
   GenerationSource,
   GenerationSourceResolver,
   ResolvedGenerationRequest,
@@ -299,18 +301,20 @@ export async function buildH3CreatePayload(input: ResolvedGenerationRequest, res
   };
 }
 
-export async function minimaxH3VideoGenerationsAdapter(
-  input: GenerationAdapterInput,
-): Promise<GenerationContentBlock[]> {
+async function runMinimaxH3VideoGenerations(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
   const payload = await buildH3CreatePayload(input, input.context.resolveSource);
-  const pollIntervalSec = Math.max(1, asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC));
-  const maxWaitSec = Math.max(30, asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC));
-
-  const task = (await requestJson(input, "/v1/video/generations", {
+  const task = await requestJson(input, "/v1/video/generations", {
     method: "POST",
     body: JSON.stringify(payload),
-  })) as H3CreateResponse;
-  const taskId = extractTaskId(task);
+  });
+  const taskId = extractTaskId(task as H3CreateResponse);
+  await input.context.onSubmitted?.({ taskId });
+  return pollMinimaxH3Task(input, taskId);
+}
+
+async function pollMinimaxH3Task(input: GenerationAdapterInput, taskId: string): Promise<GenerationContentBlock[]> {
+  const pollIntervalSec = Math.max(1, asInteger(input.parameters.poll_interval, DEFAULT_POLL_INTERVAL_SEC));
+  const maxWaitSec = Math.max(30, asInteger(input.parameters.max_wait, DEFAULT_MAX_WAIT_SEC));
 
   for await (const _ of taskPollTicks(maxWaitSec * 1000, pollIntervalSec * 1000)) {
     const rawStatus = (await requestJson(input, `/v1/video/generations/${encodeURIComponent(taskId)}`, {
@@ -341,3 +345,7 @@ export async function minimaxH3VideoGenerationsAdapter(
 
   throw new GenerationTimeoutError("Timed out waiting for MiniMax H3 video generation", { taskId });
 }
+
+export const minimaxH3VideoGenerationsAdapter: GenerationAdapter = Object.assign(runMinimaxH3VideoGenerations, {
+  resume: (input: GenerationResumeInput) => pollMinimaxH3Task(input, input.taskId),
+});

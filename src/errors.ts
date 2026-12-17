@@ -26,6 +26,13 @@ export class GenerationUnsupportedAdapterError extends GenerationError {
   }
 }
 
+export class GenerationResumeUnsupportedError extends GenerationError {
+  constructor(adapterType: string) {
+    super(`Generation adapter cannot resume a submitted task: ${adapterType}`);
+    this.name = "GenerationResumeUnsupportedError";
+  }
+}
+
 export class GenerationProviderError extends GenerationError {
   readonly status: number | undefined;
   readonly body: string | undefined;
