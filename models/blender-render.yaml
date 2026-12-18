@@ -1,0 +1,117 @@
+schema: neta.generation.model.v1
+model: blender-render
+title: Blender Cycles
+category: 3d
+description: Build a Blender scene from a Python script, render a packed .blend or ZIP, or apply a script to a project before rendering its camera with Cycles.
+adapter:
+  type: http.poll
+  retryable: false
+  submit:
+    path: /v1/video/generations
+    body:
+      model: $model
+      input_reference: $media.first.url
+      metadata:
+        $spread: [$parameters]
+        script: $rawText.script
+  taskId: task_id
+  poll:
+    path: /v1/video/generations/${taskId}
+    intervalSec: 3
+    maxWaitSec: 3660
+    timeoutMs: 30000
+    transientErrors:
+      maxConsecutive: 5
+    status:
+      path: data.status
+      pending: [NOT_START, SUBMITTED, QUEUED, IN_PROGRESS]
+      succeeded: [SUCCESS]
+      failed: [FAILURE, TIMEOUT]
+  output:
+    - type: image
+      url: data.result_url
+      meta:
+        task_id: $taskId
+content:
+  minTotal: 1
+  input:
+    - type: text
+      roles: [script]
+      roleRequired: true
+      max: 1
+      nonEmpty: true
+      maxChars: 262144
+      description: Python source (up to 256 KiB UTF-8) to build or edit a scene in Blender. Runs once before rendering, without network or GPU access. Set keyframes and bake simulations in the script.
+    - type: 3d
+      max: 1
+      sources: [url]
+      url:
+        protocols: [https]
+        allowCredentials: false
+      description: HTTPS URL of a packed .blend or a ZIP containing scene.blend at the root. Keep all download URLs available for one hour.
+parameters:
+  assets:
+    type: object
+    optional: true
+    description: Map up to 32 relative project paths to public HTTPS URLs. Assets are read-only in the working directory. Total downloads and expanded project are each limited to 16 GiB.
+  operation:
+    type: string
+    optional: true
+    default: frame
+    enum: [frame, animation]
+    sdkOnly: true
+  first:
+    type: integer
+    optional: true
+    default: 1
+    min: 0
+    max: 1048574
+    description: Frame to render or first animation frame.
+  samples:
+    type: integer
+    optional: true
+    min: 1
+    max: 4096
+    description: Cycles sample limit. Defaults to the scene setting.
+operations:
+  frame:
+    description: Render one RGBA PNG.
+  animation:
+    description: Render 2 to 2400 consecutive frames as a silent H.264 MP4 at the scene frame rate.
+    parameters:
+      last:
+        type: integer
+        min: 1
+        max: 1048574
+        description: Inclusive final frame, greater than first.
+    adapter:
+      output:
+        - type: video
+          url: data.result_url
+          meta:
+            task_id: $taskId
+examples:
+  - title: Build a scene from Python
+    request:
+      model: blender-render
+      content:
+        - type: text
+          meta: { role: script }
+          text: |
+            import bpy
+            bpy.ops.mesh.primitive_ico_sphere_add(location=(0, 0, 2))
+      parameters: { samples: 16 }
+  - title: Render a PNG
+    request:
+      model: blender-render
+      content:
+        - type: 3d
+          source: { type: url, url: https://example.com/scene.blend }
+      parameters: { operation: frame, first: 0, samples: 32 }
+  - title: Render an animation
+    request:
+      model: blender-render
+      content:
+        - type: 3d
+          source: { type: url, url: https://example.com/project.zip }
+      parameters: { operation: animation, first: 1, last: 240 }

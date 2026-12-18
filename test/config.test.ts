@@ -57,6 +57,50 @@ describe("config", () => {
     }
   });
 
+  it("selects the Blender result type and requires an HTTPS project and an animation end frame", () => {
+    const client = createGenerationClient();
+    const model = "blender-render";
+    const content: GenerationContentBlock[] = [
+      { type: "3d", source: { type: "url", url: "https://example.com/scene.blend" } },
+    ];
+    const frame = client.validate({ model, content });
+    expect(frame.parameters).toEqual({ operation: "frame", first: 1 });
+    expect(frame.declaration.adapter.output).toMatchObject([{ type: "image" }]);
+    const parameters = { operation: "animation", first: 0, last: 10 };
+    const movie = client.validate({ model, content, parameters });
+    expect(movie.parameters).toEqual(parameters);
+    expect(movie.declaration.adapter.output).toMatchObject([{ type: "video" }]);
+    for (const invalid of [{ last: 10 }, { operation: "animation" }, { samples: 0 }, { first: 1.5 }]) {
+      expect(() => client.validate({ model, content, parameters: invalid })).toThrow();
+    }
+    for (const url of ["file:///scene.blend", "https://user@example.com/project.zip"]) {
+      expect(() => client.validate({ model, content: [{ type: "3d", source: { type: "url", url } }] })).toThrow();
+    }
+  });
+
+  it("accepts only explicitly marked Blender scripts, with or without an existing project", () => {
+    const client = createGenerationClient();
+    const model = "blender-render";
+    const text = "import bpy\nfor obj in bpy.data.objects:\n    obj.hide_render = False\n";
+    const script: GenerationContentBlock = { type: "text", text, meta: { role: "script" } };
+    const project: GenerationContentBlock = { type: "3d", source: { type: "url", url: "https://example.com/a.blend" } };
+    const assets = { "textures/a.png": "https://example.com/a.png" };
+    for (const content of [[script], [project, script]]) {
+      const request = client.validate({ model, content, parameters: { assets } });
+      expect(request.parameters.assets).toEqual(assets);
+      expect(request.request.content).toEqual(content);
+    }
+    const invalid: GenerationContentBlock[][] = [
+      [],
+      [script, script],
+      [{ type: "text", text }],
+      [{ ...script, text: "  " }],
+      [{ ...script, text: "x".repeat(262145) }],
+      [{ ...script, meta: { role: "prompt" } }],
+    ];
+    for (const content of invalid) expect(() => client.validate({ model, content })).toThrow();
+  });
+
   it("assigns catalog categories for published product models", async () => {
     const client = createGenerationClient({ apiKey: "test" });
     const expected = {
@@ -94,7 +138,7 @@ describe("config", () => {
         "song2",
         "suno_music_chirp_fenix",
       ],
-      "3d": ["meshy"],
+      "3d": ["blender-render", "meshy"],
       decision: ["jev-1.13.0", "jev-latest", "openai/gpt-6-luna-decisions"],
     } as const;
 
@@ -729,6 +773,7 @@ describe("config", () => {
         : {
             ...declaration,
             content: {
+              ...declaration.content,
               input: declaration.content.input.map((input) => ({
                 ...input,
                 ...(input.sources ? { sources: input.sources.filter((source) => source !== "base64") } : {}),
