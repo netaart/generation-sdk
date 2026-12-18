@@ -1,4 +1,5 @@
 import { GenerationUnsupportedAdapterError } from "../errors.js";
+import { KLING_PREVIEW_ADAPTER } from "../kling-45-preview-model.js";
 import type { GenerationAdapter } from "../types.js";
 import { arkVideoGenerationsAdapter } from "./ark-video-generations.js";
 import { audioGenerationsAdapter } from "./audio-generations.js";
@@ -8,6 +9,7 @@ import { audioVoiceCloneAdapter } from "./audio-voice-clone.js";
 import { audioVoiceManagementAdapter } from "./audio-voice-management.js";
 import { geminiGenerateContentAdapter } from "./gemini-generate-content.js";
 import { happywanVideoGenerationsAdapter } from "./happywan-video-generations.js";
+import { klingPreviewAdapter } from "./kling-45-preview.js";
 import { klingVideoGenerationsAdapter } from "./kling-video-generations.js";
 import { meshyTasksAdapter } from "./meshy-tasks.js";
 import { minimaxH3VideoGenerationsAdapter } from "./minimax-h3-video-generations.js";
@@ -25,6 +27,7 @@ export const builtinGenerationAdapters: Record<string, GenerationAdapter> = {
   "newapi.happywanVideo": happywanVideoGenerationsAdapter,
   "openai.audioSpeech": audioSpeechAdapter,
   "gemini.generateContent": geminiGenerateContentAdapter,
+  [KLING_PREVIEW_ADAPTER]: klingPreviewAdapter,
   "kling.videoGenerations": klingVideoGenerationsAdapter,
   "meshy.tasks": meshyTasksAdapter,
   "minimax.h3VideoGenerations": minimaxH3VideoGenerationsAdapter,
@@ -56,6 +59,7 @@ export * from "./audio-speech.js";
 export * from "./audio-transcription.js";
 export * from "./gemini-generate-content.js";
 export * from "./happywan-video-generations.js";
+export * from "./kling-45-preview.js";
 export * from "./kling-video-generations.js";
 export * from "./meshy-tasks.js";
 export * from "./minimax-h3-video-generations.js";
