@@ -426,6 +426,7 @@ const client = createGenerationClient({
 - `inworld-tts-2-flash`
 - `gemini-3.1-flash-image-preview`
 - `nano-banana-3`
+- `kling-4.5-preview`
 - `kling-text-to-video`
 - `kling-image-to-video`
 - `kling-omni-video`
@@ -759,6 +760,64 @@ await client.generate({
   },
 });
 ```
+
+### Kling 4.5 Preview
+
+Use `kling-4.5-preview` with `parameters.operation`. Both `generate()` and `generateResult()` submit once and then query the public task. The default gateway is `https://router.neta.art`; use a Router API key.
+
+**Text to video:** Generate a three-second vertical draft in one call.
+
+```ts
+import { createGenerationClient } from "@neta-art/generation";
+
+const client = createGenerationClient({ apiKey: process.env.NETA_ROUTER_API_KEY! });
+const { content, requestId } = await client.generateResult({
+  model: "kling-4.5-preview",
+  content: [{ type: "text", text: "Rain falls on a window" }],
+  parameters: { operation: "text-to-video", duration: 3, resolution: "480p", aspect_ratio: "9:16" },
+});
+const draft = content[0];
+if (draft?.type !== "video" || draft.source.type !== "url" || typeof draft.meta?.draft_id !== "string") {
+  throw new Error("Expected a Kling draft video");
+}
+console.log({
+  url: draft.source.url,
+  taskId: draft.meta.task_id,
+  draftId: draft.meta.draft_id,
+  expiresAt: draft.meta.expires_at,
+  usage: draft.meta.usage,
+  requestId,
+});
+```
+
+Text and image generation require an explicit integer `duration` of 3–45 seconds for fal-compatible routing. Resolution defaults to `1080p` for direct rendering; use `480p` for a convertible draft. Text supports `adaptive` (gateway default), `21:9`, `16:9`, `4:3`, `1:1`, `3:4`, and `9:16` in `aspect_ratio`. The gateway defaults to `prompt_mode: "director"`; `"precision"` and `watermark: true` require an eligible official Kling channel and are rejected on fal. The adapter does not select a channel.
+
+**Image to video:** Supply a `first_frame` and optionally a `last_frame`, each via an HTTPS PNG/JPEG URL or a `base64` source with `mediaType: "image/png"` or `"image/jpeg"` and bare base64 data. The aspect ratio follows the first frame. The prompt is optional; in a prompt, frame `meta.id` values can be referenced as `@id`, for example `Fade from @start to @end`.
+
+```ts
+const animated = await client.generate({
+  model: "kling-4.5-preview",
+  content: [
+    { type: "image", source: { type: "url", url: "https://example.com/start.png" }, meta: { role: "first_frame", id: "start" } },
+    { type: "image", source: { type: "url", url: "https://example.com/end.jpg" }, meta: { role: "last_frame", id: "end" } },
+  ],
+  parameters: { operation: "image-to-video", duration: 3, resolution: "1080p" },
+});
+```
+
+**Draft to video:** Conversion is a separate, billable operation. Pass the public `meta.draft_id` from a successful, unexpired 480p output belonging to the same gateway user. Use empty `content` and leave resolution at `1080p`. The original draft supplies the prompt, frames, duration, and aspect ratio.
+
+```ts
+const finalVideo = await client.generate({
+  model: "kling-4.5-preview",
+  content: [],
+  parameters: { operation: "draft-to-video", draft_id: draft.meta.draft_id },
+});
+```
+
+The result video URL is in `source.url`. Its `meta` contains the public `task_id`, `status`, `output_id`, task timestamps (Unix milliseconds), and `usage.input_duration` / `usage.output_duration` (decimal strings in seconds). A draft also has `draft_id` and `expires_at` (Unix milliseconds). File `duration` and `watermark_url` are present when supplied by the gateway. `generateResult()` returns the same content with standard response metadata such as `requestId` when available; video usage stays on the block.
+
+For a failed or timed-out poll, use `error.details.taskId` to inspect the existing task with `GET /kling/tasks/:task_id`. The SDK includes the gateway failure reason in `error.details.message` when available. A submission error may leave acceptance unknown; check request records before submitting again. The SDK neither retries submission nor automatically converts drafts. The model rejects unsupported parameters, such as callbacks, external task IDs, legacy Kling options, and aspect ratios for image input.
 
 ## Music generation
 
