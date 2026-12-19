@@ -10,6 +10,7 @@ import {
   writeGenerationModelDeclaration,
   writeGenerationModelDeclarations,
 } from "./config.js";
+import { requestCostEstimate } from "./cost-estimate.js";
 import { GenerationConfigError } from "./errors.js";
 import { createDebugFetch, joinUrl } from "./http.js";
 import {
@@ -213,20 +214,19 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
     return { ...resolved, request: cloneJson(request) };
   }
 
-  async function runAdapter(request: GenerateRequest, fetch: typeof globalThis.fetch) {
+  function prepareCall(request: GenerateRequest) {
     const resolved = validateRequest(request);
     const apiKey = request.apiKey ?? options.apiKey;
     if (!apiKey) throw new GenerationConfigError("apiKey is required");
     const adapter = getGenerationAdapter(resolved.declaration.adapter.type, options.adapters);
-    return adapter({
-      ...resolved,
-      context: {
-        apiKey,
-        baseUrl: request.baseUrl ?? options.baseUrl ?? DEFAULT_BASE_URL,
-        fetch,
-        resolveSource: options.sourceResolver ?? defaultGenerationSourceResolver,
-      },
-    });
+    const baseUrl = request.baseUrl ?? options.baseUrl ?? DEFAULT_BASE_URL;
+    const resolveSource = options.sourceResolver ?? defaultGenerationSourceResolver;
+    return { adapter, resolved, apiKey, baseUrl, resolveSource };
+  }
+
+  async function runAdapter(request: GenerateRequest, fetch: typeof globalThis.fetch) {
+    const { adapter, resolved, apiKey, baseUrl, resolveSource } = prepareCall(request);
+    return adapter({ ...resolved, context: { apiKey, baseUrl, fetch, resolveSource } });
   }
 
   function requireDecisionModel(model: string, entryPoint: DecisionEntryPoint): void {
@@ -284,6 +284,15 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
 
     validate(request: GenerateRequest) {
       return validateRequest(request);
+    },
+
+    async estimateCost(request) {
+      const { adapter, resolved, apiKey, baseUrl, resolveSource } = prepareCall(request);
+      if (!adapter.prepare) {
+        throw new GenerationConfigError(`Cost estimation is unavailable for ${resolved.declaration.adapter.type}`);
+      }
+      const submission = await adapter.prepare({ ...resolved, context: { resolveSource } });
+      return requestCostEstimate(adapterFetch, baseUrl, apiKey, submission);
     },
 
     async generate(request: GenerateRequest) {

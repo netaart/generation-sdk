@@ -220,10 +220,15 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   }
 }
 
+function prepareSong(input: ResolvedGenerationRequest) {
+  return { path: "/v1/audio/generations", payload: songBody(input) };
+}
+
 async function generateSong(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
-  const submitted = await requestJson(input, "/v1/audio/generations", {
+  const { path, payload } = prepareSong(input);
+  const submitted = await requestJson(input, path, {
     method: "POST",
-    body: JSON.stringify(songBody(input)),
+    body: JSON.stringify(payload),
   });
   const taskId = isRecord(submitted) ? asString(submitted.id) : undefined;
   if (!taskId) {
@@ -267,6 +272,7 @@ async function generateSong(input: GenerationAdapterInput): Promise<GenerationCo
 }
 
 export const audioGenerationsAdapter: GenerationAdapter = Object.assign(generateSong, {
+  prepare: prepareSong,
   validate(input: ResolvedGenerationRequest): void {
     songBody(input);
   },
