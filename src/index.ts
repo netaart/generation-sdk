@@ -7,6 +7,7 @@ export {
   geminiGenerateContentAdapter,
   getGenerationAdapter,
   happywanVideoGenerationsAdapter,
+  klingPreviewAdapter,
   klingVideoGenerationsAdapter,
   meshyTasksAdapter,
   minimaxH3VideoGenerationsAdapter,

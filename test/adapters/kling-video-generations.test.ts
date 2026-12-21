@@ -90,12 +90,12 @@ async function generateWithTimers<T>(value: Promise<T>): Promise<T> {
 }
 
 describe("kling.videoGenerations adapter", () => {
-  it("registers only latest Kling capability models", () => {
+  it("registers the legacy Kling capability models on their existing adapter", () => {
     const client = createGenerationClient({ apiKey: "sk-test" });
     const modelIds = client
       .listModels()
+      .filter((model) => model.adapter.type === "kling.videoGenerations")
       .map((model) => model.model)
-      .filter((model) => model.startsWith("kling"))
       .sort();
 
     expect(modelIds).toEqual([

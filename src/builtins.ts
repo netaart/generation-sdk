@@ -1,3 +1,4 @@
+import { klingPreviewModel } from "./kling-45-preview-model.js";
 import type {
   GenerationModelDeclaration,
   GenerationModelPricing,
@@ -2289,6 +2290,7 @@ const builtinModels = [
       },
     ],
   },
+  klingPreviewModel,
   {
     schema: MODEL_SCHEMA,
     model: "kling-text-to-video",
