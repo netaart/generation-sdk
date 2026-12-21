@@ -1,6 +1,6 @@
 import { GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
-import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
+import type { GenerationAdapterInput, GenerationContentBlock, GenerationPrepareInput } from "../types.js";
 import { compactArray, compactObject } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -16,7 +16,7 @@ type OpenAiImageEditsResponse = {
   usage?: unknown;
 };
 
-function firstUrlImage(input: GenerationAdapterInput): string {
+function firstUrlImage(input: GenerationPrepareInput): string {
   const image = input.request.content.find(
     (block): block is Extract<GenerationContentBlock, { type: "image" }> => block.type === "image",
   );
@@ -43,7 +43,7 @@ function collectOpenAiImageEditsNoOutputDetails(raw: OpenAiImageEditsResponse): 
   });
 }
 
-export async function openAiImageEditsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+openAiImageEditsAdapter.prepare = (input: GenerationPrepareInput) => {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   if (!prompt) throw new GenerationValidationError("Edit instruction is required");
 
@@ -55,9 +55,14 @@ export async function openAiImageEditsAdapter(input: GenerationAdapterInput): Pr
     if (value !== undefined && value !== null) body.set(key, String(value));
   }
 
+  return { path: "/v1/images/edits", payload: body };
+};
+
+export async function openAiImageEditsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload: body } = openAiImageEditsAdapter.prepare(input);
   const response = await fetchWithTimeout(
     input.context.fetch,
-    joinUrl(input.context.baseUrl, "/v1/images/edits"),
+    joinUrl(input.context.baseUrl, path),
     {
       method: "POST",
       headers: {

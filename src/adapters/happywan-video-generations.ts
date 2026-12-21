@@ -4,6 +4,7 @@ import { taskPollTicks } from "../task-poll.js";
 import type {
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationPrepareInput,
   GenerationSource,
   GenerationSourceResolver,
   ResolvedGenerationRequest,
@@ -244,13 +245,18 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return parsed;
 }
 
+happywanVideoGenerationsAdapter.prepare = async (input: GenerationPrepareInput) => ({
+  path: "/v1/video/generations",
+  payload: await buildHappywanVideoPayload(input, input.context.resolveSource),
+});
+
 export async function happywanVideoGenerationsAdapter(
   input: GenerationAdapterInput,
 ): Promise<GenerationContentBlock[]> {
-  const payload = await buildHappywanVideoPayload(input, input.context.resolveSource);
+  const { path, payload } = await happywanVideoGenerationsAdapter.prepare(input);
   const pollIntervalSec = input.parameters.poll_interval as number;
   const maxWaitSec = input.parameters.max_wait as number;
-  const task = await requestJson(input, "/v1/video/generations", {
+  const task = await requestJson(input, path, {
     method: "POST",
     body: JSON.stringify(payload),
   });

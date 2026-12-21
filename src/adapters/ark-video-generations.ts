@@ -1,7 +1,12 @@
 import { GenerationProviderError, GenerationTimeoutError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
 import { taskPollTicks } from "../task-poll.js";
-import type { GenerationAdapterInput, GenerationContentBlock, GenerationSource } from "../types.js";
+import type {
+  GenerationAdapterInput,
+  GenerationContentBlock,
+  GenerationPrepareInput,
+  GenerationSource,
+} from "../types.js";
 import { compactObject, getBlockMeta } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -232,7 +237,7 @@ function buildPlainImageContent(media: VisualResolvedMedia[]): Array<Record<stri
   return [compactObject({ type: "image_url", image_url: { url: image.url }, role: image.role })];
 }
 
-async function resolveMedia(input: GenerationAdapterInput, media: InputMedia[]): Promise<ResolvedMedia[]> {
+async function resolveMedia(input: GenerationPrepareInput, media: InputMedia[]): Promise<ResolvedMedia[]> {
   return Promise.all(
     media.map(async (item) => ({
       kind: item.kind,
@@ -298,7 +303,7 @@ async function requestJson(input: GenerationAdapterInput, path: string, init: Re
   return response.json();
 }
 
-export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+arkVideoGenerationsAdapter.prepare = async (input: GenerationPrepareInput) => {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   if (!prompt) throw new GenerationValidationError("Prompt text is required");
 
@@ -323,8 +328,6 @@ export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput):
   const resolution = asString(input.parameters.resolution) ?? "720p";
   const duration = getIntegerParameter(input.parameters, "duration", 5);
   const fps = getIntegerParameter(input.parameters, "fps", 24);
-  const pollIntervalSec = getIntegerParameter(input.parameters, "poll_interval", DEFAULT_POLL_INTERVAL_SEC);
-  const maxWaitSec = getIntegerParameter(input.parameters, "max_wait", DEFAULT_MAX_WAIT_SEC);
   const generateAudio = asBoolean(input.parameters.generate_audio) ?? true;
   const returnLastFrame = asBoolean(input.parameters.return_last_frame) ?? true;
   const cameraFixed = asBoolean(input.parameters.camera_fixed) ?? false;
@@ -347,8 +350,14 @@ export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput):
     if (firstImage) payload.image = firstImage.url;
   }
   payload.metadata = metadata;
+  return { path: "/v1/video/generations", payload };
+};
 
-  const task = (await requestJson(input, "/v1/video/generations", {
+export async function arkVideoGenerationsAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload } = await arkVideoGenerationsAdapter.prepare(input);
+  const pollIntervalSec = getIntegerParameter(input.parameters, "poll_interval", DEFAULT_POLL_INTERVAL_SEC);
+  const maxWaitSec = getIntegerParameter(input.parameters, "max_wait", DEFAULT_MAX_WAIT_SEC);
+  const task = (await requestJson(input, path, {
     method: "POST",
     body: JSON.stringify(payload),
   })) as ArkCreateTaskResponse;

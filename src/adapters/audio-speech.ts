@@ -361,17 +361,22 @@ function parseSuccessResponse(response: Response, rawBody: string): GenerationCo
   };
 }
 
+function prepareSpeech(input: ResolvedGenerationRequest) {
+  return { path: "/v1/audio/speech", payload: buildPayload(input) };
+}
+
 async function generateAudioSpeech(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload } = prepareSpeech(input);
   const response = await fetchWithTimeout(
     input.context.fetch,
-    joinUrl(input.context.baseUrl, "/v1/audio/speech"),
+    joinUrl(input.context.baseUrl, path),
     {
       method: "POST",
       headers: {
         Authorization: `Bearer ${input.context.apiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify(buildPayload(input)),
+      body: JSON.stringify(payload),
     },
     REQUEST_TIMEOUT_MS,
   );
@@ -381,5 +386,6 @@ async function generateAudioSpeech(input: GenerationAdapterInput): Promise<Gener
 }
 
 export const audioSpeechAdapter: GenerationAdapter = Object.assign(generateAudioSpeech, {
+  prepare: prepareSpeech,
   validate: validateAudioSpeechRequest,
 });

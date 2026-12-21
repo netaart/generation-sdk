@@ -44,6 +44,12 @@ export type GenerationContentBlock =
   /** A 3D asset file such as a GLB, FBX, OBJ, USDZ, or STL model, or an FBX/BVH motion clip. */
   | { type: "3d"; source: GenerationSource; meta?: GenerationContentBlockMeta };
 
+export type GenerationCostEstimate = {
+  currency: "USD";
+  amount: number;
+  estimated: true;
+};
+
 export type GenerationResult = {
   content: GenerationContentBlock[];
   requestId?: string;
@@ -279,8 +285,16 @@ export type GenerationAdapterInput = ResolvedGenerationRequest & {
   context: GenerationAdapterContext;
 };
 
+export type GenerationPrepareInput = ResolvedGenerationRequest & {
+  context: Pick<GenerationAdapterContext, "resolveSource">;
+};
+
+export type GenerationSubmission = { path: string; payload: object };
+
 export type GenerationAdapter = ((input: GenerationAdapterInput) => Promise<GenerationContentBlock[]>) & {
   validate?: (input: ResolvedGenerationRequest) => void;
+  /** Build the provider submission without sending it or starting a poll. */
+  prepare?: (input: GenerationPrepareInput) => GenerationSubmission | Promise<GenerationSubmission>;
 };
 
 export type CreateGenerationClientOptions = {
@@ -303,6 +317,8 @@ export type GenerationClient = {
   systemOne: TypeSafeClient["systemOne"];
   /** Evaluates state and questions with the official OpenRouter SDK's Decisions API. */
   decisions: OpenRouter["alpha"]["decisions"]["create"];
+  /** Estimate the public USD cost without submitting a generation. */
+  estimateCost(request: GenerateRequest): Promise<GenerationCostEstimate>;
   /** Validates the request and sends it to the model adapter. */
   generate(request: GenerateRequest): Promise<GenerationContentBlock[]>;
   /** Resolves model defaults and all available validation rules without requiring an API key or making a network request. */

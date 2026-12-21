@@ -5,6 +5,7 @@ import type {
   GenerationAdapterInput,
   GenerationContentBlock,
   GenerationContentSpec,
+  GenerationPrepareInput,
   GenerationSource,
 } from "../types.js";
 import { compactObject } from "../utils.js";
@@ -126,7 +127,7 @@ function normalizeTask(operation: string, data: unknown): SunoTaskDto | null {
   return { action: operation, status: "SUCCESS", data };
 }
 
-function getOperation(input: GenerationAdapterInput): string {
+function getOperation(input: GenerationPrepareInput): string {
   const fixedOperation = asString(input.declaration.adapter.operation);
   const requestedOperation = asString(input.parameters.operation);
   if (fixedOperation && requestedOperation && fixedOperation !== requestedOperation) {
@@ -139,7 +140,7 @@ function getOperation(input: GenerationAdapterInput): string {
   return operation;
 }
 
-async function buildPayload(input: GenerationAdapterInput, operation: string): Promise<Record<string, unknown>> {
+async function buildPayload(input: GenerationPrepareInput, operation: string): Promise<Record<string, unknown>> {
   const payload: Record<string, unknown> = {
     ...asRecord(input.declaration.adapter.defaults),
     ...input.meta,
@@ -203,7 +204,7 @@ async function buildPayload(input: GenerationAdapterInput, operation: string): P
 }
 
 function applyFixedPayload(
-  input: GenerationAdapterInput,
+  input: GenerationPrepareInput,
   payload: Record<string, unknown>,
   fixed: Record<string, unknown>,
 ): void {
@@ -229,7 +230,7 @@ function contentCount(content: GenerationContentBlock[], type: GenerationContent
 }
 
 function normalizeMusicTaskPayload(
-  input: GenerationAdapterInput,
+  input: GenerationPrepareInput,
   operation: string,
   payload: Record<string, unknown>,
 ): void {
@@ -445,12 +446,17 @@ async function pollSunoTask(
   throw new GenerationTimeoutError("Timed out waiting for Suno task", { task_id: taskId, operation });
 }
 
-export async function sunoTasksAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+sunoTasksAdapter.prepare = async (input: GenerationPrepareInput) => {
   const operation = getOperation(input);
   const payload = await buildPayload(input, operation);
   const config = OPERATION_PATHS[operation];
   if (!config) throw new GenerationValidationError(`Unsupported Suno operation: ${operation}`);
-  const raw = await requestJson(input, config.path, {
+  return { path: config.path, payload, operation, config };
+};
+
+export async function sunoTasksAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload, operation, config } = await sunoTasksAdapter.prepare(input);
+  const raw = await requestJson(input, path, {
     method: "POST",
     body: JSON.stringify(payload),
   });

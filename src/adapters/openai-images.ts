@@ -1,6 +1,6 @@
 import { GenerationProviderError, GenerationValidationError } from "../errors.js";
 import { fetchWithTimeout, joinUrl } from "../http.js";
-import type { GenerationAdapterInput, GenerationContentBlock } from "../types.js";
+import type { GenerationAdapterInput, GenerationContentBlock, GenerationPrepareInput } from "../types.js";
 import { compactArray, compactObject, providerMeta } from "../utils.js";
 import { mergeTextBlocks } from "../validation.js";
 
@@ -42,7 +42,7 @@ function collectOpenAiImagesNoOutputDetails(raw: OpenAiImagesResponse): Record<s
   });
 }
 
-function requiresPrompt(input: GenerationAdapterInput): boolean {
+function requiresPrompt(input: GenerationPrepareInput): boolean {
   const textSpec = input.declaration.content.input.find((spec) => spec.type === "text");
   return !!textSpec && (textSpec.required === true || (textSpec.min ?? 0) > 0);
 }
@@ -61,7 +61,7 @@ function mediaTypeForOutputFormat(format: unknown): string {
   return "image/png";
 }
 
-export async function openAiImagesAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+openAiImagesAdapter.prepare = async (input: GenerationPrepareInput) => {
   const prompt = mergeTextBlocks(input.declaration, input.request.content);
   if (!prompt && requiresPrompt(input)) throw new GenerationValidationError("Prompt text is required");
 
@@ -79,11 +79,16 @@ export async function openAiImagesAdapter(input: GenerationAdapterInput): Promis
   };
   if (images.length > 0 && payload.image === undefined) payload.image = images;
   applyTransparentBackgroundOutputFormat(payload);
+  return { path: "/v1/images/generations", payload };
+};
+
+export async function openAiImagesAdapter(input: GenerationAdapterInput): Promise<GenerationContentBlock[]> {
+  const { path, payload } = await openAiImagesAdapter.prepare(input);
   const outputMediaType = mediaTypeForOutputFormat(payload.output_format);
 
   const response = await fetchWithTimeout(
     input.context.fetch,
-    joinUrl(input.context.baseUrl, "/v1/images/generations"),
+    joinUrl(input.context.baseUrl, path),
     {
       method: "POST",
       headers: {
