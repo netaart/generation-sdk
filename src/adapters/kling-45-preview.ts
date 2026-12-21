@@ -7,6 +7,7 @@ import type {
   GenerationAdapter,
   GenerationAdapterInput,
   GenerationContentBlock,
+  GenerationPrepareInput,
   ResolvedGenerationRequest,
 } from "../types.js";
 import { compactObject } from "../utils.js";
@@ -132,7 +133,7 @@ function validateKlingPreview({ request, parameters }: ResolvedGenerationRequest
   if (prompt) validateFrameReferences(prompt, ids);
 }
 
-async function submitBody(input: GenerationAdapterInput, operation: Operation): Promise<Record<string, unknown>> {
+async function submitBody(input: GenerationPrepareInput, operation: Operation): Promise<Record<string, unknown>> {
   const { parameters, request, context } = input;
   const options =
     parameters.watermark === undefined ? undefined : { watermark_info: { enabled: parameters.watermark } };
@@ -287,13 +288,15 @@ function videoResult(
   ];
 }
 
+async function preparePreview(input: GenerationPrepareInput) {
+  const operation = operationName(input.parameters.operation);
+  return { path: `/kling/${operation}/${KLING_PREVIEW_MODEL}`, payload: await submitBody(input, operation) };
+}
+
 export const klingPreviewAdapter: GenerationAdapter = Object.assign(
   async (input: GenerationAdapterInput): Promise<GenerationContentBlock[]> => {
-    const operation = operationName(input.parameters.operation);
-    const body = await submitBody(input, operation);
-    const submitted = await requestGateway(input, `/kling/${operation}/${KLING_PREVIEW_MODEL}`, REQUEST_TIMEOUT_MS, {
-      body,
-    });
+    const { path: submitPath, payload: body } = await preparePreview(input);
+    const submitted = await requestGateway(input, submitPath, REQUEST_TIMEOUT_MS, { body });
     const taskId = record(submitted.payload.data)?.id;
     if (!isTaskId(taskId)) {
       throw new GenerationProviderError("Kling 4.5 Preview gateway did not return a public task ID", {
@@ -345,5 +348,5 @@ export const klingPreviewAdapter: GenerationAdapter = Object.assign(
       }
     }
   },
-  { validate: validateKlingPreview },
+  { validate: validateKlingPreview, prepare: preparePreview },
 );

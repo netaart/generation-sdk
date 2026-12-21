@@ -287,11 +287,15 @@ export function createGenerationClient(options: CreateGenerationClientOptions = 
     },
 
     async estimateCost(request) {
-      const { adapter, resolved, apiKey, baseUrl, resolveSource } = prepareCall(request);
+      const { adapter, resolved, apiKey, baseUrl } = prepareCall(request);
       if (!adapter.prepare) {
         throw new GenerationConfigError(`Cost estimation is unavailable for ${resolved.declaration.adapter.type}`);
       }
-      const submission = await adapter.prepare({ ...resolved, context: { resolveSource } });
+      // 预估只使用请求中已有的地址和内联数据。调用方的素材解析器可能下载或上传文件。
+      const submission = await adapter.prepare({
+        ...resolved,
+        context: { resolveSource: defaultGenerationSourceResolver },
+      });
       return requestCostEstimate(adapterFetch, baseUrl, apiKey, submission);
     },
 

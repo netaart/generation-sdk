@@ -31,7 +31,7 @@ const output = await client.generate({
 console.log(output);
 ```
 
-Use `estimateCost` with the same request and credentials as `generate`. It validates the input, resolves defaults and media sources, and sends the provider payload to `POST /v1/cost/estimate?endpoint=...` on the configured gateway. It never submits a generation or polls a task.
+Use `estimateCost` with the same request and credentials as `generate`. It validates the input, applies defaults and sends the provider payload to `POST /v1/cost/estimate?endpoint=...` on the configured gateway. Built-in adapters pass the supplied URLs or inline data directly, without invoking the custom `sourceResolver`, downloading media, submitting a generation or polling a task.
 
 ```ts
 const estimate = await client.estimateCost({
@@ -44,7 +44,9 @@ console.log(estimate.amount, estimate.currency, estimate.estimated);
 
 `amount` uses the public USD price reported by `generateResult().cost`, before account group discounts. Actual output size, duration, token usage, routing and prices may change the final cost. A missing price or an unsupported gateway raises an error. Catalog `pricing` is display-only.
 
-Supported built-ins cover image generation and editing, video, music, speech synthesis and Meshy. Voice management, cloning, URL transcription and the separate decision APIs have no estimate method. Custom adapters can supply `prepare(input)` returning `{ path, payload }` using the same request builder as generation (JSON object or `FormData`).
+Image estimates use the requested size, quality and image counts. When reference video time is billable, HappyWan and official MiniMax H3 use the requested output duration to approximate the total reference duration. Kling 4.5 Preview supports text, first/last frames and conversion of an existing draft, whose duration comes from the original task.
+
+Supported built-ins cover image generation and editing, video, music, speech synthesis and Meshy. Voice management, cloning, URL transcription and the separate decision APIs have no estimate method. Custom adapters can supply a network-free `prepare(input)` returning `{ path, payload }` using the same request builder as generation (JSON object or `FormData`).
 
 Use `generateResult` when you need observed request metadata:
 

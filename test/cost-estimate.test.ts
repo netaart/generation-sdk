@@ -49,6 +49,30 @@ describe("estimateCost", () => {
     expect(request.payload).toMatchObject({ generationConfig: { imageConfig: { imageSize: "2K" } } });
   });
 
+  it("prepares Kling Preview text, frame and draft requests with the native submission paths", async () => {
+    const model = "kling-4.5-preview";
+    const text = await prepare(model, { operation: "text-to-video", duration: 4, resolution: "480p" });
+    expect(text.path).toBe("/kling/text-to-video/kling-4.5-preview");
+    expect(text.payload).toMatchObject({ prompt: "a cat running", settings: { duration: 4, resolution: "480p" } });
+
+    const declaration = client.getModel(model);
+    if (!declaration) throw new Error("Missing Kling Preview model");
+    const adapter = getGenerationAdapter(declaration.adapter.type);
+    if (!adapter.prepare) throw new Error("Missing Kling Preview submission builder");
+    const context = { resolveSource: defaultGenerationSourceResolver };
+    const [, frames, draft] = declaration.examples ?? [];
+    if (!frames || !draft) throw new Error("Missing Kling Preview examples");
+    const image = await adapter.prepare({ ...client.validate(frames.request), context });
+    expect(image.path).toBe("/kling/image-to-video/kling-4.5-preview");
+    expect(image.payload).toMatchObject({
+      settings: { duration: 3, resolution: "1080p" },
+      contents: [{ type: "prompt" }, { type: "first_frame", id: "start" }, { type: "last_frame", id: "end" }],
+    });
+    const converted = await adapter.prepare({ ...client.validate(draft.request), context });
+    expect(converted.path).toBe("/kling/draft-to-video/kling-4.5-preview");
+    expect(converted.payload).toEqual({ draft_id: "task_exampleDraftId", settings: { resolution: "1080p" } });
+  });
+
   it("selects the Meshy operation path and mode", async () => {
     const request = await prepare("meshy", { operation: "text-to-3d" });
     expect(request.path).toBe("/meshy/openapi/v2/text-to-3d");
